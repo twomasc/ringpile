@@ -77,6 +77,29 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
     /** Manual "Connect & Sync". The key is read from the Keystore inside the worker. */
     fun sync() = SyncScheduler.syncNow(context, RingSyncWorker.SOURCE_MANUAL)
 
+    /** True while [pair] holds the ring; [busy] only reflects WorkManager syncs. */
+    var pairing by mutableStateOf(false)
+        private set
+
+    /**
+     * "Pair a factory-reset ring": mint a key on this phone and install it on the ring.
+     * Runs in the foreground, not through WorkManager — pairing is a one-off the user
+     * watches, with the ring on its charger beside the phone. [onPaired] receives the new
+     * key so the screen can show it for backup.
+     */
+    fun pair(onPaired: (String) -> Unit) {
+        if (busy || pairing) return
+        pairing = true
+        viewModelScope.launch {
+            try {
+                val key = SyncEngine(context).pair(onStatus = { status = it })
+                if (key != null) onPaired(key)
+            } finally {
+                pairing = false
+            }
+        }
+    }
+
     fun resetLocalDatabase() {
         if (SyncEngine.isRunning()) {
             status = "can't reset while a sync is running — wait for it to finish"

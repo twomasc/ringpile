@@ -322,6 +322,103 @@ class SyncEngine(private val context: Context) {
         }
     }
 
+    /**
+     * Adopt a **factory-reset** ring from the phone alone: connect, install a freshly minted
+     * 16-byte auth key, and save it to the Keystore. Returns the key as 32 hex characters so
+     * the UI can offer a backup — it is the only copy, and a lost key costs another factory
+     * reset. Port of `RingSync.pair` in apps/ios/OuraApp/RingSync.swift.
+     *
+     * [existingKeyHex] re-installs a key you already hold instead of minting one. A ring
+     * that still holds a key rejects this; reset it first.
+     *
+     * Shares the process-wide [runLock] with sync: the ring has a single BLE link, so a
+     * pair and a sync must never overlap. Returns null if a sync is already running.
+     */
+    suspend fun pair(existingKeyHex: String? = null, onStatus: (String) -> Unit): String? {
+        if (!runLock.tryLock()) {
+            log("pair", "skipped — a sync is already in progress")
+            onStatus("a sync is running — wait for it to finish, then pair")
+            return null
+        }
+        try {
+            return pairLocked(existingKeyHex, onStatus)
+        } finally {
+            runLock.unlock()
+        }
+    }
+
+    private suspend fun pairLocked(
+        existingKeyHex: String?,
+        onStatus: (String) -> Unit,
+    ): String? {
+        if (BlePermissions.missing(context).isNotEmpty()) {
+            onStatus("Bluetooth permission is required — grant it and try again")
+            return null
+        }
+        WakeLockOwner.acquire(context, "ring-pair")
+        try {
+            log("pair", "start — scanning for a reset ring")
+            onStatus("looking for a ring on its charger…")
+            val t = BleTransport(context, nameContains = "Oura")
+            transport = t
+            val connected = try {
+                t.connect()
+                true
+            } catch (e: Throwable) {
+                log("pair", "BLE connect FAILED: $e")
+                onStatus(
+                    "couldn't connect (${e.message ?: e}) — put the reset ring on its charger " +
+                        "next to this phone"
+                )
+                false
+            }
+            return if (connected) installKey(t, existingKeyHex, onStatus) else null
+        } finally {
+            // Free the ring's single BLE link, exactly as a sync does.
+            WakeLockOwner.release("ring-pair")
+            transport?.shutdown()
+            transport = null
+        }
+    }
+
+    /** The FFI half of [pair]: one session over a connected link, its frame pump, the key. */
+    private suspend fun installKey(
+        t: BleTransport,
+        existingKeyHex: String?,
+        onStatus: (String) -> Unit,
+    ): String? = coroutineScope {
+        val session = RingSession(RingWriter(t, this))
+        val pump = launch(Dispatchers.IO) {
+            t.notifications().consumeEach { session.pushFrame(it) }
+        }
+        onStatus("installing a new key…")
+        val result = runCatching { withContext(Dispatchers.IO) { session.pair(existingKeyHex) } }
+        pump.cancelAndJoin() // stop feeding frames before the session goes away
+        session.close()
+        result.fold(
+            onSuccess = { report ->
+                // Persist BEFORE anything else can fail: the ring now holds this key and
+                // will not hand it back.
+                RingKeyStore.save(context, report.keyHex)
+                log(
+                    "pair",
+                    "paired ${report.serial} minted=${report.minted} " +
+                        "fp(sha256)=${secretFingerprint(report.keyHex)}"
+                )
+                onStatus(
+                    "paired with ${report.serial} — key saved to this phone. Back it up: it " +
+                        "can't be read off the ring."
+                )
+                report.keyHex
+            },
+            onFailure = { e ->
+                log("pair", "FAILED: ${e.message ?: e}")
+                onStatus("pairing failed: ${e.message ?: e}")
+                null
+            },
+        )
+    }
+
     /** Bridges Rust sync-progress callbacks (arriving on a tokio thread) to [onStatus]. */
     private inner class ProgressBridge(private val onStatus: (String) -> Unit) : SyncProgressListener {
         override fun onProgress(stage: String, bytesLeft: ULong, eventsSynced: UInt) {

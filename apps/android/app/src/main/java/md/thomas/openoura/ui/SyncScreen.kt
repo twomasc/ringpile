@@ -35,7 +35,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import md.thomas.openoura.ble.BlePermissions
@@ -55,6 +59,9 @@ fun SyncScreen(ring: RingSync, onBack: () -> Unit, onSynced: () -> Unit) {
     var key by remember { mutableStateOf(RingKeyStore.load(context) ?: "") }
     var showDiagnostics by remember { mutableStateOf(false) }
     var permissionNote by remember { mutableStateOf<String?>(null) }
+    // What to start once Bluetooth is granted: a sync, or pairing a factory-reset ring.
+    var pairAfterGrant by remember { mutableStateOf(false) }
+    val startPair = { ring.pair { minted -> key = minted } }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -63,7 +70,8 @@ fun SyncScreen(ring: RingSync, onBack: () -> Unit, onSynced: () -> Unit) {
         // ongoing notification, so check the live grant state rather than the returned map.
         if (BlePermissions.granted(context)) {
             permissionNote = null
-            if (isValidRingKey(key)) ring.sync()
+            if (pairAfterGrant) startPair()
+            else if (isValidRingKey(key)) ring.sync()
         } else {
             permissionNote = BlePermissions.rationale()
         }
@@ -116,8 +124,39 @@ fun SyncScreen(ring: RingSync, onBack: () -> Unit, onSynced: () -> Unit) {
                 color = if (key.isEmpty() || isValidRingKey(key)) colors.muted else colors.bad,
             )
 
+            // Port of `pairReset` in apps/ios/OuraApp/OuraApp.swift: adopt a factory-reset
+            // ring without a computer by minting the key on this phone.
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = colors.ink2)) { append("No key? ") }
+                        withStyle(SpanStyle(color = colors.ink, textDecoration = TextDecoration.Underline)) {
+                            append(if (ring.pairing) "Pairing…" else "Pair a factory-reset ring")
+                        }
+                    },
+                    modifier = Modifier.clickable(enabled = !ring.busy && !ring.pairing) {
+                        val missing = BlePermissions.missing(context)
+                        if (missing.isNotEmpty()) {
+                            pairAfterGrant = true
+                            permissionLauncher.launch(missing.toTypedArray())
+                        } else {
+                            startPair()
+                        }
+                    },
+                    fontFamily = Obs.prose,
+                    fontSize = 13.sp,
+                )
+                Text(
+                    "Write the new key down: it cannot be read back from the ring.",
+                    fontFamily = Obs.prose,
+                    fontSize = 12.sp,
+                    color = colors.muted,
+                )
+            }
+
             ActionRow(if (ring.busy) "Syncing…" else "Connect & Sync") {
-                if (ring.busy) return@ActionRow
+                if (ring.busy || ring.pairing) return@ActionRow
+                pairAfterGrant = false
                 // Ask for any missing Bluetooth grants and — on API 33+ — notification
                 // permission so the ongoing sync notification is visible. The sync starts
                 // from the launcher callback once Bluetooth is granted.

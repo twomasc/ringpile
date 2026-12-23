@@ -107,7 +107,14 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
         if (ring.lastSummary != null) vm.reload()
     }
 
-    val s = vm.summary
+    // Calories are weight times movement: with a guessed weight they are nobody's.
+    val s = remember(vm.summary, profileKnown) {
+        vm.summary?.let { all ->
+            if (profileKnown) all else all.copy(
+                activityDaily = all.activityDaily.mapValues { it.value.copy(activeKcal = null, totalKcal = null) }
+            )
+        }
+    }
     // enableEdgeToEdge() lets the Quiet Ink paper fill the window, but then EVERY
     // destination must keep its controls out from under the system bars — a header drawn
     // there is not merely ugly, it is untappable, because the system consumes the touch.
@@ -127,6 +134,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
     when (val r = route) {
         Route.Home -> RootScreen(
             vm = vm,
+            s = s,
             syncBusy = ring.busy,
             recentlySynced = ring.wasRecentlySynced(),
             onOpenSync = { go(Route.Sync) },

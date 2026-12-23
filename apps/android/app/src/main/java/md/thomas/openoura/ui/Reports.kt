@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,9 +68,13 @@ fun Readout(value: String, caption: String, accent: Color = Obs.colors.ink, modi
 
 @Composable
 private fun ReadoutRow(items: List<Pair<String, String>>) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        for ((value, caption) in items) {
-            Readout(value, caption, modifier = Modifier.weight(1f))
+    // Two and two where the text is too large for four abreast.
+    val abreast = if (LocalDensity.current.fontScale > 1.4f) 2 else items.size.coerceAtLeast(1)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (row in items.chunked(abreast)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                for ((value, caption) in row) Readout(value, caption, modifier = Modifier.weight(1f))
+            }
         }
     }
 }

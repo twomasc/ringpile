@@ -78,7 +78,10 @@ sealed class BleError(message: String) : Exception(message) {
      */
     class TimedOut(stage: String) : BleError("timed out while $stage")
 
-    class Gatt(operation: String, status: Int) : BleError("$operation failed (GATT status $status)")
+    class Gatt(operation: String, val status: Int) : BleError("$operation failed (GATT status $status)") {
+        /** The phone's pairing and the ring's do not match: one side has forgotten the other. */
+        val strangers: Boolean get() = status == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION
+    }
 }
 
 /**

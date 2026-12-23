@@ -36,6 +36,7 @@ import md.thomas.openoura.store.DB
 @Composable
 fun RootScreen(
     vm: SummaryViewModel,
+    s: Summary?,
     syncBusy: Boolean,
     recentlySynced: Boolean,
     onOpenSync: () -> Unit,
@@ -50,7 +51,6 @@ fun RootScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = Obs.colors
-    val s = vm.summary
     val context = LocalContext.current
 
     LazyColumn(

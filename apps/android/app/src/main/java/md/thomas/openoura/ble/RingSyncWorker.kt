@@ -26,7 +26,7 @@ import uniffi.oura_core.SyncReport
  *  - `scheduled` → 5 attempts, exponential backoff capped at 1 min (patient background run)
  *  - `automatic` → the cooldown/resume decision in [SyncEngine.syncAutomaticallyIfNeeded]
  *  - `manual`    → 6 attempts, fixed 3 s (unchanged from the old foreground behaviour)
- *  - `nearby`    → 2 attempts: Android saw the ring come near ([RingPresenceService])
+ *  - `nearby`    → 2 attempts: the ring was heard ([RingWatch], [RingPresenceService])
  *
  * The ring key is never passed through Data — the engine reads it from the Keystore — so no
  * key material is persisted in WorkManager's job database.
@@ -88,6 +88,7 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         publisher.join()
 
         if (report != null) Backup.enqueueIfDue(applicationContext)
+        RingWatch.after(applicationContext, synced = report != null)
         runCatching { Reminders.afterSync(applicationContext, synced = report != null) }
             .onFailure { log("remind", "FAILED: $it") }
 

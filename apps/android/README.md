@@ -123,3 +123,25 @@ erases the `UNIFFI_META_*` symbols the bindings generator reads, and it then wri
 files and still exits 0**. `build-jni-libs.sh` builds the host library with
 `CARGO_PROFILE_RELEASE_STRIP=none` for that reason. The shipped `.so` keeps every runtime
 symbol when stripped, so the packaged libraries stay small.
+
+## This branch (`android-lite`)
+
+A build of the `lite` flavor for daily use, without the torch models: `dk.rph.openoura`.
+
+- **Numbers** come from the core's `phone_summary_json`: real sleep figures, a sleep score, Symptom Radar,
+  and sleep stages estimated from heart rate, HRV and motion where the ring sends none (marked as an
+  estimate). Every night is read on the clock the phone had then (`store/ZoneLog.kt`).
+- **Pairing** bonds the ring in Android first, then installs a key that is already on disk, so a dropped
+  link at any point is mended by trying again (`ble/SyncEngine.kt`).
+- **Background sync**: `ble/RingWatch.kt` waits for the ring with the app closed and the screen off;
+  `ble/Companion.kt` is what lets that sync run to its end; every three hours as a fallback.
+- **Backup** to one password-sealed file anywhere Android's file picker reaches (`backup/`).
+- **Health Connect** is hidden: the permissions it needs were never asked for.
+
+```bash
+./build-mac.sh                                   # the Rust core, on a Mac
+./gradlew :app:testLiteDebugUnitTest :app:assembleLiteRelease
+```
+
+The release is signed with the key named in `~/.android/open-oura-android-signing.properties`. Every
+version has to be: Android takes an update from no other. `fake-ring/` tests Bluetooth on the emulator.

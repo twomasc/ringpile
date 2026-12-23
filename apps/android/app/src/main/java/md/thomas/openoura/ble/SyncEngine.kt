@@ -103,6 +103,9 @@ class SyncEngine(private val context: Context) {
             return s.contains("authentication failed") || s.contains("ring rejected auth")
         }
 
+        /** The core's errors arrive as "v1=what happened": the name of a field nobody asked about. */
+        internal fun said(e: Throwable): String = (e.message ?: e.toString()).removePrefix("v1=")
+
         internal fun fmtBytes(b: ULong): String =
             if (b >= 1_048_576uL) "%.1f MB".format(b.toDouble() / 1_048_576)
             else "%.0f KB".format(b.toDouble() / 1024)
@@ -249,8 +252,17 @@ class SyncEngine(private val context: Context) {
                     // worn), and it has a single BLE link — a phone running the official app
                     // holds it, leaving nothing to discover.
                     onStatus(
-                        "couldn't connect (${e.message ?: e}) — put the ring on its charger " +
-                            "and turn off Bluetooth on the phone with the official Oura app"
+                        if (e is BleError.Gatt && t.rememberedRing() == null) {
+                            "the ring hung up (${e.message}): it has an owner, and this phone is not in " +
+                                "Android's Bluetooth settings as one of its own. Reset the ring and pair " +
+                                "it here; it gets the key you already have"
+                        } else if (e is BleError.Gatt && e.strangers) {
+                            "the ring no longer knows this phone. If it has been reset, forget it in " +
+                                "Android's Bluetooth settings and pair it here again"
+                        } else {
+                            "couldn't connect (${e.message ?: e}) — put the ring on its charger " +
+                                "and turn off Bluetooth on the phone with the official Oura app"
+                        }
                     )
                     t.shutdown()
                     transport = null
@@ -290,7 +302,7 @@ class SyncEngine(private val context: Context) {
                 } catch (e: Throwable) {
                     // The Rust layer packs the diagnostic detail (auth state, missing
                     // summary, cursor) into this message — log it verbatim.
-                    val message = e.message ?: e.toString()
+                    val message = said(e)
                     log("sync", "attempt $attempt FAILED: $message")
                     pump?.cancelAndJoin()
                     pump = null
@@ -392,8 +404,13 @@ class SyncEngine(private val context: Context) {
             } catch (e: Throwable) {
                 log("pair", "BLE connect FAILED: $e")
                 onStatus(
-                    "couldn't connect (${e.message ?: e}) — put the reset ring on its charger " +
-                        "next to this phone"
+                    if (remembered != null) {
+                        "couldn't connect (${e.message ?: e}). If you have reset the ring since it was " +
+                            "last paired here, forget it in Android's Bluetooth settings first"
+                    } else {
+                        "couldn't connect (${e.message ?: e}) — put the reset ring on its charger " +
+                            "next to this phone"
+                    }
                 )
                 false
             }
@@ -442,8 +459,8 @@ class SyncEngine(private val context: Context) {
                 report.keyHex
             },
             onFailure = { e ->
-                log("pair", "FAILED: ${e.message ?: e}")
-                onStatus("pairing stopped: ${e.message ?: e}. The key is kept, so it is safe to try again")
+                log("pair", "FAILED: ${said(e)}")
+                onStatus("pairing stopped: ${said(e)}. The key is kept, so it is safe to try again")
                 null
             },
         )

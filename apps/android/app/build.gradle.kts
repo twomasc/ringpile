@@ -97,6 +97,8 @@ android {
     }
 
     buildTypes {
+        // The same key where it is there, so a debug build goes over the real one and keeps its data.
+        debug { signingConfigs.findByName("own")?.let { signingConfig = it } }
         release {
             signingConfig = signingConfigs.findByName("own")
             isMinifyEnabled = true
@@ -115,7 +117,7 @@ android {
     buildFeatures { compose = true }
 
     // Numbers are written the phone's way; the tests expect the English one on any machine.
-    testOptions.unitTests.all { it.systemProperty("user.language", "en") }
+    testOptions.unitTests.all { it.jvmArgs("-Duser.language=en", "-Duser.language.format=en", "-Duser.country.format=GB") }
 
     // `externalNativeBuild.path` is global to the module — there is no per-flavor form —
     // so it is wired only when LibTorch has actually been built. LibTorch is a local,

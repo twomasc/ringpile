@@ -166,7 +166,8 @@ fun SyncScreen(ring: RingSync, onBack: () -> Unit, onSynced: () -> Unit) {
                             "the dock and wait two seconds. Turn the dock upside down with the ring on it " +
                             "until it lights blue, upright until red, upside down until purple, upright " +
                             "until yellow. Leave it for a few minutes until it blinks blue.\n" +
-                            "4. Keep it on the dock next to the phone, and pair. Say yes when Android asks."
+                            "4. Keep it on the dock next to the phone, and pair. Say yes when Android asks. It " +
+                            "needs no access to your contacts."
                     )
                     ActionRow("Open Bluetooth settings") {
                         context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))

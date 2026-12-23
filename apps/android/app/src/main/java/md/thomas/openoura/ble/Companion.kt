@@ -19,9 +19,9 @@ import md.thomas.openoura.store.Prefs
 
 /**
  * Tells Android that this app belongs to the ring, the way a watch's app belongs to the watch.
- * Two things follow that a background sync cannot have otherwise: it may show its notification
- * and run to its end though the app is closed, and Android itself wakes the app when the ring
- * comes near ([RingPresenceService]), instead of the app searching on a schedule.
+ * A background sync may then show its notification and run to its end though the app is closed,
+ * which Android otherwise refuses. It also offers to wake the app when the ring comes near
+ * ([RingPresenceService]); [RingWatch] is what that is really left to.
  *
  * Android 13 and up; below it the schedule is all there is.
  */

@@ -96,7 +96,7 @@ fun TodayCard(
             BigLine(
                 value = daily?.activeMin?.let { fmtMinutes(it.toDouble()) } ?: fmtSteps(daily?.steps),
                 unit = if (daily?.activeMin != null) "active" else "steps, est.",
-                aside = "${fmt(daily?.activeKcal)} kcal",
+                aside = daily?.activeKcal?.let { "${fmt(it)} kcal" },
             )
             if (profile.size > 1) MovementRidge(profile, height = 40.dp)
             for (w in sessions.take(2)) SessionRow(w.label, w.durationMin, w.startHM)

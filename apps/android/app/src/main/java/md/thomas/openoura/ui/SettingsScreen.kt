@@ -31,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -170,12 +172,12 @@ private fun CompanionPart() {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         on = Companion.on(context)
     }
-    Rule("sync by itself")
+    Rule("sync in the background")
     Said(
-        if (on) "On. Android wakes the app when the ring is near, and lets it finish in the background."
-        else "The app syncs every few hours, but Android often holds that back. Let Android know the " +
-            "ring belongs to this app, and it wakes it when the ring is near. Pair the ring first, " +
-            "and have it on its charger."
+        if (on) "On. Android lets the app finish a sync in the background, app open or not."
+        else "The app syncs when it hears the ring, and every few hours. Android may cut a long one " +
+            "short, unless it knows that the ring belongs to this app. Pair the ring first, and have " +
+            "it on its charger."
     )
     note?.let { Said(it, strong = true) }
     if (on) {
@@ -256,7 +258,7 @@ private fun Secret(label: String, value: String, onChange: (String) -> Unit) {
             visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
             textStyle = TextStyle(fontFamily = Obs.mono, fontSize = 16.sp, color = colors.ink),
             cursorBrush = SolidColor(colors.ink),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label }
                 .background(colors.rule.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
                 .padding(horizontal = 12.dp, vertical = 14.dp),
         )

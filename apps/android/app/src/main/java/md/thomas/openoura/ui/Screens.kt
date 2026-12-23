@@ -100,8 +100,8 @@ fun AllDaysScreen(s: Summary, onOpenDay: (String) -> Unit, onBack: () -> Unit) {
                             fontSize = 11.sp,
                             color = colors.muted,
                         )
-                        Text(
-                            "${fmt(daily?.activeKcal)} kcal",
+                        if (daily?.activeKcal != null) Text(
+                            "${fmt(daily.activeKcal)} kcal",
                             fontFamily = Obs.mono,
                             fontSize = 11.sp,
                             color = colors.muted,

@@ -25,8 +25,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- The ring as this app's companion (ble/Companion.kt): Android wakes the app when it is
-         near, and lets that sync run to its end. Granted by the question Android itself asks. -->
+    <!-- The ring as this app's companion (ble/Companion.kt): Android lets a sync it
+         starts in the background run to its end, and may wake the app when the ring is near. Granted by the question Android itself asks. -->
     <uses-permission android:name="android.permission.REQUEST_COMPANION_RUN_IN_BACKGROUND" />
     <uses-permission android:name="android.permission.REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND" />
     <uses-permission android:name="android.permission.REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE" />
@@ -82,6 +82,8 @@
                 <action android:name="android.companion.CompanionDeviceService" />
             </intent-filter>
         </service>
+
+        <receiver android:name=".ble.RingSightedReceiver" android:exported="false" />
 
         <receiver android:name=".store.ZoneChangedReceiver" android:exported="false">
             <intent-filter>

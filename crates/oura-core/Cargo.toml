@@ -34,3 +34,6 @@ rusqlite = { version = "0.31" }
 # `cargo run --bin uniffi-bindgen -- generate --library <dylib> --language swift ...`
 name = "uniffi-bindgen"
 path = "uniffi-bindgen.rs"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -15,6 +17,17 @@ val libtorchBuilt = file("../libtorch-android").isDirectory
 // there (see README.md). Use it when it exists; on an x86_64 host the real NDK is fine.
 val ndkShim = file("../.ndk-shim")
 
+// The key every version is signed with. Android takes an update only from the same key: signed
+// with another, the app has to be uninstalled first, and its data goes with it. Outside the repo;
+// without it a release build comes out unsigned.
+val signing = Properties().apply {
+    file("${System.getProperty("user.home")}/.android/open-oura-android-signing.properties")
+        .takeIf { it.exists() }?.inputStream()?.use(::load)
+}
+
+fun commits(): Int = providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }
+    .standardOutput.asText.get().trim().toInt()
+
 android {
     namespace = "md.thomas.openoura"
     compileSdk = 36
@@ -29,8 +42,8 @@ android {
         applicationId = "md.thomas.openoura"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = commits()
+        versionName = "0.2.0"
         ndk {
             // 64-bit only, matching the iOS arm64-only slice policy.
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -44,8 +57,11 @@ android {
     productFlavors {
         create("lite") {
             dimension = "models"
-            applicationIdSuffix = ".lite"
+            // An id of its own: installs beside a build of the project's, never over it.
+            applicationId = "dk.rph.openoura"
             versionNameSuffix = "-lite"
+            // Phones, and the emulator on an Apple Silicon Mac (build-mac.sh).
+            ndk { abiFilters.clear(); abiFilters += "arm64-v8a" }
         }
         create("full") {
             dimension = "models"
@@ -71,9 +87,20 @@ android {
         }
     }
 
+    signingConfigs {
+        if (signing.containsKey("storeFile")) create("own") {
+            storeFile = file(signing.getProperty("storeFile"))
+            storePassword = signing.getProperty("storePassword")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("own")
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -86,6 +113,9 @@ android {
         compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
     }
     buildFeatures { compose = true }
+
+    // Numbers are written the phone's way; the tests expect the English one on any machine.
+    testOptions.unitTests.all { it.systemProperty("user.language", "en") }
 
     // `externalNativeBuild.path` is global to the module — there is no per-flavor form —
     // so it is wired only when LibTorch has actually been built. LibTorch is a local,

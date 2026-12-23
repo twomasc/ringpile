@@ -5,7 +5,9 @@ import android.content.SharedPreferences
 import md.thomas.openoura.data.Profile
 import md.thomas.openoura.data.Summary
 import md.thomas.openoura.data.SummaryJson
+import uniffi.oura_core.backupDatabase
 import java.io.File
+import java.security.SecureRandom
 
 /**
  * Where the app reads/writes its SQLite DB. The synced DB lives in `filesDir`
@@ -62,6 +64,17 @@ object DB {
             File(context.filesDir, FILE + suffix).takeIf { it.exists() }?.delete()
         }
     }
+
+    /**
+     * Move the synced DB out of the way before another takes its place, as one whole file: a
+     * rename alone would leave the newest events behind in the write-ahead log.
+     */
+    fun setAside(context: Context) {
+        if (!file(context).exists()) return
+        val aside = File(context.filesDir, "$FILE.before-restore")
+        backupDatabase(file(context).absolutePath, aside.absolutePath)
+        resetWritableStore(context)
+    }
 }
 
 /**
@@ -76,14 +89,40 @@ object DB {
 object RingKeyStore {
     private const val PREFS = "ring-secure"
     private const val VALUE = "ring-auth-key"
+    private const val PAIRING = "ring-auth-key-pairing"
 
-    fun save(context: Context, hex: String) {
-        val sealed = Crypto.encrypt(hex.trim().toByteArray(Charsets.UTF_8))
-        prefs(context).edit().putString(VALUE, sealed).apply()
+    fun save(context: Context, hex: String) = put(context, VALUE, hex)
+
+    fun load(context: Context): String? = get(context, VALUE)
+
+    /**
+     * The key to install on a factory-reset ring, on disk BEFORE the ring gets it: once the ring
+     * holds a key it never gives it back, so one that existed only in memory when the link
+     * dropped would cost another factory reset. A key this phone already has is used again
+     * (the ring's history stays one history), and so is one an earlier attempt may have left on
+     * the ring.
+     */
+    fun forPairing(context: Context): String {
+        (load(context) ?: get(context, PAIRING))?.takeIf(::isValidRingKey)?.let { return it }
+        val minted = ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
+        put(context, PAIRING, minted)
+        return minted
     }
 
-    fun load(context: Context): String? {
-        val sealed = prefs(context).getString(VALUE, null) ?: return null
+    /** The ring took [hex]: from now on it is the key. */
+    fun paired(context: Context, hex: String) {
+        save(context, hex)
+        prefs(context).edit().remove(PAIRING).commit()
+    }
+
+    /** Written to disk before it returns. A key must never wait for a quiet moment. */
+    private fun put(context: Context, name: String, hex: String) {
+        val sealed = Crypto.encrypt(hex.trim().toByteArray(Charsets.UTF_8))
+        check(prefs(context).edit().putString(name, sealed).commit()) { "the ring key could not be saved" }
+    }
+
+    private fun get(context: Context, name: String): String? {
+        val sealed = prefs(context).getString(name, null) ?: return null
         return try {
             String(Crypto.decrypt(sealed), Charsets.UTF_8)
         } catch (_: Exception) {
@@ -176,6 +215,8 @@ object Prefs {
     // The 60 s failed-attempt debounce lives in prefs, not memory, because each background
     // worker run is a fresh SyncEngine instance with no in-process history to consult.
     const val LAST_AUTOMATIC_ATTEMPT_AT = "ring.last-automatic-attempt-at"
+    /** The ring this app paired in Android itself, so it is told apart from the official app's. */
+    const val BONDED_RING = "ring.bonded-address"
     const val HEALTH_EXPORT_ENABLED = "health.export.enabled"
     const val HEALTH_EXPORT_FP = "health.export.fp"
 

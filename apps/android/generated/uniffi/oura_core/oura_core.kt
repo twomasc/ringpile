@@ -799,6 +799,8 @@ internal open class UniffiVTableCallbackInterfaceSyncProgressListener(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -853,6 +855,8 @@ internal interface UniffiLib : Library {
     fun uniffi_oura_core_fn_func_export_database(`dbPath`: RustBuffer.ByValue,`outPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_oura_core_fn_func_hourly_hr_json(`dbPath`: RustBuffer.ByValue,`tzOffset`: Long,`days`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_oura_core_fn_func_phone_summary_json(`dbPath`: RustBuffer.ByValue,`changes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_oura_core_fn_func_quick_summary_json(`dbPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -988,6 +992,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_oura_core_checksum_func_hourly_hr_json(
     ): Short
+    fun uniffi_oura_core_checksum_func_phone_summary_json(
+    ): Short
     fun uniffi_oura_core_checksum_func_quick_summary_json(
     ): Short
     fun uniffi_oura_core_checksum_func_research_export(
@@ -1048,6 +1054,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_oura_core_checksum_func_hourly_hr_json() != 21410.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_oura_core_checksum_func_phone_summary_json() != 27253.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_oura_core_checksum_func_quick_summary_json() != 3685.toShort()) {
@@ -1889,6 +1898,41 @@ public object FfiConverterTypeRingSession: FfiConverter<RingSession, Pointer> {
 
 
 /**
+ * A UTC offset and the moment it took effect: the wearer's clock, as the phone knew it.
+ */
+data class ClockChange (
+    var `fromUnix`: kotlin.Double, 
+    var `offsetHours`: kotlin.Double
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeClockChange: FfiConverterRustBuffer<ClockChange> {
+    override fun read(buf: ByteBuffer): ClockChange {
+        return ClockChange(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ClockChange) = (
+            FfiConverterDouble.allocationSize(value.`fromUnix`) +
+            FfiConverterDouble.allocationSize(value.`offsetHours`)
+    )
+
+    override fun write(value: ClockChange, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`fromUnix`, buf)
+            FfiConverterDouble.write(value.`offsetHours`, buf)
+    }
+}
+
+
+
+/**
  * What a successful [`RingSession::pair`] installed.
  *
  * `key_hex` is the ONLY copy of the ring's auth key: the ring stores it but never
@@ -2339,6 +2383,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 
 
 
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeClockChange: FfiConverterRustBuffer<List<ClockChange>> {
+    override fun read(buf: ByteBuffer): List<ClockChange> {
+        val len = buf.getInt()
+        return List<ClockChange>(len) {
+            FfiConverterTypeClockChange.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ClockChange>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeClockChange.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ClockChange>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeClockChange.write(it, buf)
+        }
+    }
+}
+
+
+
+
 
 
 
@@ -2456,6 +2528,21 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_oura_core_fn_func_hourly_hr_json(
         FfiConverterString.lower(`dbPath`),FfiConverterLong.lower(`tzOffset`),FfiConverterUInt.lower(`days`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * [`summary_json`] for a phone without the torch models. Two things differ: every moment is
+         * read on the clock the wearer had then (`changes`, in any order), and a night the ring did
+         * not stage itself gets stages estimated from heart rate, HRV and motion, marked
+         * `"staging_source": "signals"`.
+         */ fun `phoneSummaryJson`(`dbPath`: kotlin.String, `changes`: List<ClockChange>): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_oura_core_fn_func_phone_summary_json(
+        FfiConverterString.lower(`dbPath`),FfiConverterSequenceTypeClockChange.lower(`changes`),_status)
 }
     )
     }

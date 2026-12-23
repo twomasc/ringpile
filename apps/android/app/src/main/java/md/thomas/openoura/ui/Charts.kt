@@ -103,7 +103,7 @@ fun Sparkline(
         val padding = max(observedSpan, 1e-6) * 0.12
         val domainLo = lo - padding
         val domainSpan = max(observedSpan + padding * 2, 1e-6)
-        val inset = 2.5f
+        val inset = 3.dp.toPx()
         val chartHeight = max(1f, size.height - inset * 2)
         val points = values.mapIndexed { index, value ->
             val normalized = if (observedSpan <= 1e-6) 0.5 else (value - domainLo) / domainSpan
@@ -122,23 +122,25 @@ fun Sparkline(
                 color = trace.copy(alpha = 0.55f),
                 start = Offset(inset, y),
                 end = Offset(size.width - inset, y),
-                strokeWidth = 0.65f,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.5f, 3f)),
+                strokeWidth = 0.75.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.5.dp.toPx(), 3.dp.toPx())),
             )
         }
 
         val path = monotonePath(points)
-        drawPath(path, accent.copy(alpha = 0.10f), style = Stroke(4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawPath(path, accent.copy(alpha = 0.86f), style = Stroke(1.25f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(path, accent.copy(alpha = 0.10f), style = Stroke(4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(path, accent.copy(alpha = 0.86f), style = Stroke(1.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
 
         // Real samples remain visible as quiet solid marks; the smooth path is only
         // interpolation between them. The latest point is slightly stronger so the
         // direction of time stays clear without a separate axis label.
+        // Dots only where there is room between them: on 80 nights they are a solid band.
+        val room = size.width / points.size > 6.dp.toPx()
         points.forEachIndexed { index, point ->
             val isLatest = index == points.size - 1
-            drawCircle(
+            if (isLatest || room) drawCircle(
                 color = accent.copy(alpha = if (isLatest) 0.90f else 0.52f),
-                radius = if (isLatest) 2.2f else 1.7f,
+                radius = (if (isLatest) 2.6f else 1.7f).dp.toPx(),
                 center = point,
             )
         }
@@ -200,7 +202,7 @@ fun MovementRidge(profile: List<Double>, height: Dp = 44.dp, modifier: Modifier 
             moveTo(pt(0).x, pt(0).y)
             for (i in 1 until n) lineTo(pt(i).x, pt(i).y)
         }
-        drawPath(line, chart.copy(alpha = 0.85f), style = Stroke(1.2f, join = StrokeJoin.Round))
+        drawPath(line, chart.copy(alpha = 0.85f), style = Stroke(1.2.dp.toPx(), join = StrokeJoin.Round))
     }
 }
 
@@ -255,7 +257,7 @@ fun RangeTrack(
         fun x(v: Double) = (size.width * ((v - domainLo) / domainSpan)).toFloat().coerceIn(0f, size.width)
 
         val midY = size.height / 2
-        drawLine(colors.rule, Offset(0f, midY), Offset(size.width, midY), strokeWidth = 1f)
+        drawLine(colors.rule, Offset(0f, midY), Offset(size.width, midY), strokeWidth = 1.dp.toPx())
         drawRect(
             color = colors.chart.copy(alpha = 0.18f),
             topLeft = Offset(x(lower), midY - size.height * 0.3f),
@@ -273,6 +275,6 @@ fun RangeTrack(
 internal fun DrawScope.drawHGrid(color: Color, fractions: List<Float> = listOf(0f, 0.5f, 1f)) {
     for (f in fractions) {
         val y = size.height * f
-        drawLine(color.copy(alpha = 0.4f), Offset(0f, y), Offset(size.width, y), strokeWidth = 0.5f)
+        drawLine(color.copy(alpha = 0.4f), Offset(0f, y), Offset(size.width, y), strokeWidth = 0.5.dp.toPx())
     }
 }

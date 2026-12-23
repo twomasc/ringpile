@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,6 +40,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -61,6 +65,9 @@ fun SyncScreen(ring: RingSync, onBack: () -> Unit, onSynced: () -> Unit) {
     var permissionNote by remember { mutableStateOf<String?>(null) }
     // What to start once Bluetooth is granted: a sync, or pairing a factory-reset ring.
     var pairAfterGrant by remember { mutableStateOf(false) }
+    var showKey by remember { mutableStateOf(false) }
+    var showPairing by remember { mutableStateOf(false) }
+    var sureReset by remember { mutableStateOf(false) }
     val startPair = { ring.pair { minted -> key = minted } }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -89,9 +96,8 @@ fun SyncScreen(ring: RingSync, onBack: () -> Unit, onSynced: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Text(
-                "Put the ring on its charger. A worn ring advertises only intermittently, and " +
-                    "it holds a single Bluetooth link — if the official app is connected on " +
-                    "another phone, nothing here will find it.",
+                "For the first sync, put the ring on its charger next to the phone. It talks to one " +
+                    "app at a time, so the official Oura app has to be closed or gone.",
                 fontFamily = Obs.prose,
                 fontSize = 14.sp,
                 color = colors.ink2,
@@ -108,6 +114,7 @@ fun SyncScreen(ring: RingSync, onBack: () -> Unit, onSynced: () -> Unit) {
                     if (isValidRingKey(key)) RingKeyStore.save(context, key)
                 },
                 singleLine = true,
+                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                 textStyle = TextStyle(fontFamily = Obs.mono, fontSize = 14.sp, color = colors.ink),
                 cursorBrush = SolidColor(colors.ink),
                 modifier = Modifier
@@ -116,12 +123,18 @@ fun SyncScreen(ring: RingSync, onBack: () -> Unit, onSynced: () -> Unit) {
                     .padding(horizontal = 10.dp, vertical = 10.dp),
             )
             Text(
-                if (key.isEmpty()) "32 hex characters, exported from the phone that onboarded this ring."
+                if (key.isEmpty()) "32 hex characters. Pairing below makes one, or paste one you already have."
                 else if (isValidRingKey(key)) "Looks like a valid key."
                 else "A ring key is exactly 32 hex characters — this one is ${key.length}.",
                 fontFamily = Obs.mono,
                 fontSize = 11.sp,
                 color = if (key.isEmpty() || isValidRingKey(key)) colors.muted else colors.bad,
+            )
+
+            if (key.isNotEmpty()) Text(
+                if (showKey) "hide the key" else "show the key",
+                modifier = Modifier.clickable { showKey = !showKey }.padding(vertical = 6.dp),
+                fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2,
             )
 
             // Port of `pairReset` in apps/ios/OuraApp/OuraApp.swift: adopt a factory-reset
@@ -134,7 +147,32 @@ fun SyncScreen(ring: RingSync, onBack: () -> Unit, onSynced: () -> Unit) {
                             append(if (ring.pairing) "Pairing…" else "Pair a factory-reset ring")
                         }
                     },
-                    modifier = Modifier.clickable(enabled = !ring.busy && !ring.pairing) {
+                    modifier = Modifier.clickable { showPairing = !showPairing }.padding(vertical = 10.dp),
+                    fontFamily = Obs.prose,
+                    fontSize = 13.sp,
+                )
+                if (showPairing) {
+                    Said("What it costs", strong = true)
+                    Said(
+                        "A factory reset erases what is still only on the ring, and the official Oura app " +
+                            "stops working with it until you reset it again and set it up there. Sync " +
+                            "with the Oura app one last time first."
+                    )
+                    Said("How", strong = true)
+                    Said(
+                        "1. Remove the ring in the Oura app, and uninstall that app or force-stop it.\n" +
+                            "2. Forget the ring in Android's Bluetooth settings.\n" +
+                            "3. Factory-reset the ring. Ring 3 or 4 on its charging dock: set the ring on " +
+                            "the dock and wait two seconds. Turn the dock upside down with the ring on it " +
+                            "until it lights blue, upright until red, upside down until purple, upright " +
+                            "until yellow. Leave it for a few minutes until it blinks blue.\n" +
+                            "4. Keep it on the dock next to the phone, and pair. Say yes when Android asks."
+                    )
+                    ActionRow("Open Bluetooth settings") {
+                        context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                    }
+                    ActionRow(if (ring.pairing) "Pairing…" else "The ring is reset: pair it") {
+                        if (ring.busy || ring.pairing) return@ActionRow
                         val missing = BlePermissions.missing(context)
                         if (missing.isNotEmpty()) {
                             pairAfterGrant = true
@@ -142,16 +180,8 @@ fun SyncScreen(ring: RingSync, onBack: () -> Unit, onSynced: () -> Unit) {
                         } else {
                             startPair()
                         }
-                    },
-                    fontFamily = Obs.prose,
-                    fontSize = 13.sp,
-                )
-                Text(
-                    "Write the new key down: it cannot be read back from the ring.",
-                    fontFamily = Obs.prose,
-                    fontSize = 12.sp,
-                    color = colors.muted,
-                )
+                    }
+                }
             }
 
             ActionRow(if (ring.busy) "Syncing…" else "Connect & Sync") {
@@ -183,10 +213,13 @@ fun SyncScreen(ring: RingSync, onBack: () -> Unit, onSynced: () -> Unit) {
             }
 
             Rule("danger zone")
-            ActionRow("Reset local sync database") { ring.resetLocalDatabase() }
+            ActionRow(if (sureReset) "Tap again to delete all of it" else "Delete all ring data on this phone") {
+                if (sureReset) ring.resetLocalDatabase()
+                sureReset = !sureReset
+            }
             Text(
-                "Deletes the synced database only. Your ring keeps its history, and the next " +
-                    "sync drains it again from the start.",
+                "Every night and day on this phone goes. The ring only keeps the most recent ones, so " +
+                    "older data comes back from a backup or not at all.",
                 fontFamily = Obs.prose,
                 fontSize = 12.sp,
                 color = colors.muted,

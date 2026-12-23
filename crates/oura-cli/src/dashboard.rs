@@ -230,6 +230,7 @@ impl ModelRunner for PythonRunner {
             cva,
             activity,
             illness,
+            ..Default::default()
         }
     }
 }

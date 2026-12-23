@@ -21,6 +21,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 
 // The small shared pieces of Theme.swift / Components.swift: ObsTag, ObsStat, Rule,
@@ -173,4 +176,31 @@ fun fmtMinutes(minutes: Double?): String {
     val total = Math.round(abs(minutes)).toInt()
     val sign = if (minutes < 0) "-" else ""
     return if (total >= 60) "$sign${total / 60}h ${"%02d".format(total % 60)}m" else "$sign${total}m"
+}
+
+/** `2026-12-23 07:12`: a date that reads the same in every country. */
+fun fmtMoment(unix: Long): String =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(unix))
+
+fun fmtAgo(ms: Long): String {
+    val minutes = ms / 60_000
+    return when {
+        minutes < 2 -> "just now"
+        minutes < 60 -> "$minutes min ago"
+        minutes < 48 * 60 -> "${minutes / 60} h ago"
+        else -> "${minutes / (24 * 60)} days ago"
+    }
+}
+
+/** The way back, with room for a thumb. */
+@Composable
+fun BackLabel(onBack: () -> Unit) {
+    Text(
+        "‹ back",
+        modifier = Modifier.clickable(onClick = onBack).padding(vertical = 14.dp),
+        fontFamily = Obs.mono,
+        fontSize = 13.sp,
+        color = Obs.colors.ink2,
+        maxLines = 1,
+    )
 }

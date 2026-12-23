@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +27,7 @@ import md.thomas.openoura.data.Fitness
 import md.thomas.openoura.data.IllnessResult
 import md.thomas.openoura.data.SleepDebtSummary
 import md.thomas.openoura.data.Summary
+import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -50,9 +53,11 @@ fun TodayCard(
     val profile = s.activityProfile[day].orEmpty()
     val sessions = s.workoutsOn(day)
 
+    val metrics = night?.metrics
     Column(modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            ObsTag("today")
+            // The newest day there is, which after a week without a sync is not today.
+            ObsTag(if (day == LocalDate.now().toString()) "today" else "latest day")
             Text(day, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
         }
 
@@ -61,29 +66,19 @@ fun TodayCard(
             Modifier.fillMaxWidth().clickable(onClick = onSleep),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Text(
-                    fmtHours(night?.inBedH),
-                    fontFamily = Obs.mono,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.ink,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("in bed", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
-                Spacer(Modifier.weight(1f))
-                if (night != null) {
-                    Text(
-                        "${night.start ?: "—"} → ${night.end ?: "—"}",
-                        fontFamily = Obs.mono,
-                        fontSize = 12.sp,
-                        color = colors.ink2,
-                    )
-                }
-            }
+            BigLine(
+                value = if (metrics != null) fmtMinutes(metrics.asleepMin) else fmtHours(night?.inBedH),
+                unit = if (metrics != null) "asleep" else "in bed",
+                aside = night?.let { "${it.start ?: "—"} → ${it.end ?: "—"}" },
+            )
             val stages = night?.stages
             if (stages != null && stages.size > 1) {
                 Hypnogram(stages, height = 34.dp)
+                val score = night.sleepScore?.score?.let { "sleep score ${it.roundToInt()}" }
+                val estimate = if (night.estimated) "stages are an estimate" else null
+                listOfNotNull(score, estimate).takeIf { it.isNotEmpty() }?.let {
+                    Text(it.joinToString(" · "), fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
+                }
             } else if (night?.efficiency != null) {
                 ObsStat("efficiency", "${night.efficiency!!.roundToInt()}%")
             } else if (night == null) {
@@ -98,26 +93,33 @@ fun TodayCard(
             Modifier.fillMaxWidth().clickable(onClick = onActivity),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Text(
-                    fmtSteps(daily?.steps),
-                    fontFamily = Obs.mono,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.ink,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("steps", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "${fmt(daily?.activeKcal)} kcal",
-                    fontFamily = Obs.mono,
-                    fontSize = 12.sp,
-                    color = colors.ink2,
-                )
-            }
+            BigLine(
+                value = daily?.activeMin?.let { fmtMinutes(it.toDouble()) } ?: fmtSteps(daily?.steps),
+                unit = if (daily?.activeMin != null) "active" else "steps, est.",
+                aside = "${fmt(daily?.activeKcal)} kcal",
+            )
             if (profile.size > 1) MovementRidge(profile, height = 40.dp)
             for (w in sessions.take(2)) SessionRow(w.label, w.durationMin, w.startHM)
+        }
+    }
+}
+
+/** A big number, its unit, and something quiet at the far end, on a line of its own if it must. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BigLine(value: String, unit: String, aside: String?) {
+    val colors = Obs.colors
+    FlowRow(Modifier.fillMaxWidth()) {
+        Text(value, fontFamily = Obs.mono, fontSize = 24.sp, fontWeight = FontWeight.Medium, color = colors.ink)
+        Text(
+            unit, Modifier.align(Alignment.Bottom).padding(start = 8.dp, bottom = 3.dp).weight(1f),
+            fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2, maxLines = 1,
+        )
+        if (aside != null) {
+            Text(
+                aside, Modifier.align(Alignment.Bottom).padding(bottom = 3.dp),
+                fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2, maxLines = 1,
+            )
         }
     }
 }
@@ -156,7 +158,7 @@ fun SleepDebtCard(debt: SleepDebtSummary, onOpen: () -> Unit, modifier: Modifier
         }
         Text(
             if (debt.valid) debtStateCopy(debt.state)
-            else "Not enough staged nights yet — at least five of the last 14 days are needed.",
+            else "Not enough nights yet: at least five of the last 14 days are needed.",
             fontFamily = Obs.prose,
             fontSize = 13.sp,
             color = colors.ink2,
@@ -171,7 +173,8 @@ fun IllnessCard(illness: IllnessResult, modifier: Modifier = Modifier) {
     val tone = when (illness.trafficLight) {
         "MAJOR_SIGNS" -> colors.alert
         "MINOR_SIGNS" -> colors.bad
-        else -> colors.good
+        "NO_SIGNS" -> colors.good
+        else -> colors.rule
     }
     Column(modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -180,6 +183,7 @@ fun IllnessCard(illness: IllnessResult, modifier: Modifier = Modifier) {
             Box(Modifier.size(8.dp).background(tone, CircleShape))
         }
         Text(illnessCopy(illness), fontFamily = Obs.prose, fontSize = 14.sp, color = colors.ink)
+        if (illness.available) EmptyNote("Compared with your own last nights. A hint, not a diagnosis.")
         if (!illness.available) return@Column
         for (b in illness.biomarkers) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -204,13 +208,17 @@ fun IllnessCard(illness: IllnessResult, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun CardioCard(cardio: Cardio?, fitness: Fitness?, modifier: Modifier = Modifier) {
+fun CardioCard(
+    cardio: Cardio?,
+    fitness: Fitness?,
+    profileKnown: Boolean,
+    onOpenProfile: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = Obs.colors
     Column(modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Rule("cardiovascular")
-        if (cardio?.vascularAge == null) {
-            EmptyNote("Cardiovascular age needs the on-device model build.")
-        } else {
+        Rule("fitness")
+        if (cardio?.vascularAge != null) {
             val delta = cardio.chronologicalAge?.let { cardio.vascularAge!! - it }
             ObsStat("vascular age", "%.1f".format(cardio.vascularAge), accent = colors.ink)
             if (delta != null) {
@@ -224,7 +232,13 @@ fun CardioCard(cardio: Cardio?, fitness: Fitness?, modifier: Modifier = Modifier
             cardio.pwvMs?.let { ObsStat("pulse-wave velocity", "%.1f m/s".format(it)) }
             cardio.segments?.let { ObsStat("segments analysed", "$it") }
         }
-        fitness?.vo2max?.let { ObsStat("vo₂max", "%.1f".format(it)) }
+        // From age, sex and weight alone: until those are the wearer's own, it is someone else's.
+        if (profileKnown) {
+            fitness?.vo2max?.let { ObsStat("vo₂max, from your profile", "%.1f".format(it)) }
+        } else {
+            EmptyNote("Calories and fitness need your age, height and weight.")
+            ActionRow("Fill in your profile", onOpenProfile)
+        }
     }
 }
 

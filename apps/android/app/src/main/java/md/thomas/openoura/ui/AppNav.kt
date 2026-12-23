@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -39,17 +40,51 @@ sealed interface Route {
     data object Profile : Route
     data object SleepDebt : Route
     data class Vital(val kind: VitalKind) : Route
+    data object Settings : Route
+
+    /** One line that [parse] reads back, so the place survives a rotation, dark mode and a killed process. */
+    fun format(): String = when (this) {
+        Home -> "home"
+        is DayReport -> "day $day $sleep"
+        AllDays -> "days"
+        Sync -> "sync"
+        Profile -> "profile"
+        SleepDebt -> "debt"
+        is Vital -> "vital ${kind.name}"
+        Settings -> "settings"
+    }
+
+    companion object {
+        fun parse(line: String): Route {
+            val parts = line.split(" ")
+            return when (parts[0]) {
+                "day" -> DayReport(parts[1], parts[2].toBoolean())
+                "days" -> AllDays
+                "sync" -> Sync
+                "profile" -> Profile
+                "debt" -> SleepDebt
+                "vital" -> Vital(VitalKind.valueOf(parts[1]))
+                "settings" -> Settings
+                else -> Home
+            }
+        }
+    }
 }
 
 @Composable
 fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) {
     val colors = Obs.colors
     val context = LocalContext.current
-    var route by remember { mutableStateOf<Route>(Route.Home) }
+    // Where the user has been: back goes one step, from a day to the list it was opened from.
+    var trail by rememberSaveable { mutableStateOf(listOf(Route.Home.format())) }
+    val route = Route.parse(trail.last())
+    fun go(to: Route) { trail = trail + to.format() }
+    fun back() { if (trail.size > 1) trail = trail.dropLast(1) }
+    var profileKnown by remember { mutableStateOf(ProfileStore.path(context).exists()) }
     var healthNote by remember { mutableStateOf<String?>(null) }
     var healthExportEnabled by remember { mutableStateOf(HealthExport.isEnabled(context)) }
 
-    BackHandler(enabled = route != Route.Home) { route = Route.Home }
+    BackHandler(enabled = trail.size > 1) { back() }
 
     // Opportunistic refresh on launch and when returning to the app — the same policy as
     // iOS's scenePhase hook, now routed through the same WorkManager worker as every other
@@ -85,56 +120,73 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             .background(colors.paper)
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
+    // A screen about data that is not there (any more) is left on its own.
+    val empty = s == null && (route is Route.DayReport || route == Route.AllDays || route is Route.Vital)
+    if (empty || (route == Route.SleepDebt && s?.sleepDebt == null)) LaunchedEffect(route) { back() }
+
     when (val r = route) {
         Route.Home -> RootScreen(
             vm = vm,
             syncBusy = ring.busy,
             recentlySynced = ring.wasRecentlySynced(),
-            onOpenSync = { route = Route.Sync },
-            onOpenProfile = { route = Route.Profile },
-            onOpenDay = { day, sleep -> route = Route.DayReport(day, sleep) },
-            onOpenAllDays = { route = Route.AllDays },
-            onOpenSleepDebt = { route = Route.SleepDebt },
-            onOpenVital = { route = Route.Vital(it) },
+            onOpenSync = { go(Route.Sync) },
+            onOpenProfile = { go(Route.Profile) },
+            onOpenDay = { day, sleep -> go(Route.DayReport(day, sleep)) },
+            onOpenAllDays = { go(Route.AllDays) },
+            onOpenSleepDebt = { go(Route.SleepDebt) },
+            onOpenVital = { go(Route.Vital(it)) },
+            lastSyncAtMs = ring.lastSuccessfulSyncAtMs,
+            profileKnown = profileKnown,
+            onOpenSettings = { go(Route.Settings) },
             modifier = base,
         )
 
-        is Route.DayReport -> if (s == null) route = Route.Home else DayReportScreen(
+        is Route.DayReport -> if (s != null) DayReportScreen(
             s = s,
             day = r.day,
             startOnSleep = r.sleep,
-            onBack = { route = Route.Home },
+            onBack = ::back,
             modifier = base,
         )
 
-        Route.AllDays -> if (s == null) route = Route.Home else AllDaysScreen(
+        Route.AllDays -> if (s != null) AllDaysScreen(
             s = s,
-            onOpenDay = { route = Route.DayReport(it, true) },
-            onBack = { route = Route.Home },
+            onOpenDay = { go(Route.DayReport(it, true)) },
+            onBack = ::back,
         )
 
         Route.SleepDebt -> {
             val debt = s?.sleepDebt
-            if (debt == null) route = Route.Home
-            else SleepDebtScreen(debt) { route = Route.Home }
+            if (debt != null) SleepDebtScreen(debt, ::back)
         }
 
-        is Route.Vital -> if (s == null) route = Route.Home else VitalTrendScreen(
+        is Route.Vital -> if (s != null) VitalTrendScreen(
             s = s,
             kind = r.kind,
-            onBack = { route = Route.Home },
+            onBack = ::back,
         )
 
         Route.Sync -> SyncScreen(
             ring = ring,
-            onBack = { route = Route.Home },
+            onBack = ::back,
             onSynced = { vm.reload() },
+        )
+
+        Route.Settings -> SettingsScreen(
+            onOpenProfile = { go(Route.Profile) },
+            onRestored = {
+                ring.reread()
+                profileKnown = ProfileStore.path(context).exists()
+                vm.reload()
+            },
+            onBack = ::back,
         )
 
         Route.Profile -> ProfileScreen(
             initial = s?.profile ?: ProfileStore.load(context),
             onSave = {
                 ProfileStore.save(context, it)
+                profileKnown = true
                 // profile.json feeds build_summary (BMR, VO₂max, the CVA demographics),
                 // so a change means the summary has to be rebuilt.
                 vm.reload()
@@ -156,7 +208,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
                 HealthExport.removeAll(context) { note -> healthNote = note }
             },
             healthNote = healthNote,
-            onBack = { route = Route.Home },
+            onBack = ::back,
         )
     }
     }

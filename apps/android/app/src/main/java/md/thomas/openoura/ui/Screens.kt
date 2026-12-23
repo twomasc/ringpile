@@ -49,17 +49,11 @@ fun Sheet(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
     val colors = Obs.colors
     Column(Modifier.fillMaxSize().background(colors.paper)) {
         Row(
-            Modifier.fillMaxWidth().padding(20.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(
-                "‹ back",
-                modifier = Modifier.clickable(onClick = onBack),
-                fontFamily = Obs.mono,
-                fontSize = 13.sp,
-                color = colors.ink2,
-            )
+            BackLabel(onBack)
             Text(
                 title,
                 fontFamily = Obs.serif,
@@ -92,7 +86,7 @@ fun AllDaysScreen(s: Summary, onOpenDay: (String) -> Unit, onBack: () -> Unit) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(day, fontFamily = Obs.mono, fontSize = 13.sp, color = colors.ink)
                         Text(
-                            fmtHours(night?.inBedH),
+                            night?.metrics?.let { "${fmtMinutes(it.asleepMin)} asleep" } ?: "${fmtHours(night?.inBedH)} in bed",
                             fontFamily = Obs.mono,
                             fontSize = 13.sp,
                             color = colors.ink2,
@@ -101,7 +95,7 @@ fun AllDaysScreen(s: Summary, onOpenDay: (String) -> Unit, onBack: () -> Unit) {
                     night?.stages?.takeIf { it.size > 1 }?.let { Hypnogram(it, height = 26.dp) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text(
-                            "${fmtSteps(daily?.steps)} steps",
+                            "${fmtMinutes(daily?.activeMin?.toDouble())} active",
                             fontFamily = Obs.mono,
                             fontSize = 11.sp,
                             color = colors.muted,
@@ -254,6 +248,8 @@ fun SleepDebtScreen(debt: SleepDebtSummary, onBack: () -> Unit) {
     }
 }
 
+private const val HEALTH_CONNECT_WORKS = false
+
 /** The profile editor. `profile.json` sits beside the DB, where the Rust summary reads it. */
 @Composable
 fun ProfileScreen(
@@ -274,6 +270,7 @@ fun ProfileScreen(
     }
     var weightKg by remember { mutableStateOf((initial?.weightKg ?: 75.0).roundToInt().toString()) }
     var ringSize by remember { mutableStateOf((initial?.ringSize ?: 10.0).roundToInt().toString()) }
+    val saved = remember { mutableStateOf(false) }
 
     fun commit() {
         onSave(
@@ -294,8 +291,7 @@ fun ProfileScreen(
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Text(
-                "These feed the cardiovascular-age and energy-expenditure models, and the " +
-                    "Schofield BMR behind total calories.",
+                "Your calories and fitness are worked out from these. They stay on this phone.",
                 fontFamily = Obs.prose,
                 fontSize = 13.sp,
                 color = colors.muted,
@@ -307,13 +303,21 @@ fun ProfileScreen(
                 Segmented(
                     options = listOf("M", "F", "O"),
                     selectedIndex = listOf("M", "F", "O").indexOf(sex).coerceAtLeast(0),
-                    onSelect = { sex = listOf("M", "F", "O")[it]; commit() },
+                    onSelect = { sex = listOf("M", "F", "O")[it]; saved.value = false },
                 )
             }
-            NumberField("age", age, "years") { age = it; commit() }
-            NumberField("height", heightCm, "cm") { heightCm = it; commit() }
-            NumberField("weight", weightKg, "kg") { weightKg = it; commit() }
-            NumberField("ring size", ringSize, "us") { ringSize = it; commit() }
+            NumberField("age", age, "years") { age = it; saved.value = false }
+            NumberField("height", heightCm, "cm") { heightCm = it; saved.value = false }
+            NumberField("weight", weightKg, "kg") { weightKg = it; saved.value = false }
+            NumberField("ring size", ringSize, "us") { ringSize = it; saved.value = false }
+
+            // Said out loud: the fields start out with guesses, and until they are saved the
+            // figures built on them are not shown.
+            ActionRow(if (saved.value) "Saved" else "Save") { commit(); saved.value = true }
+
+            // Not finished: Android is never asked for the permissions this needs, so nothing
+            // was read or written, whatever the switch said.
+            if (!HEALTH_CONNECT_WORKS) return@Column
 
             Rule("health connect")
             ActionRow("Import height & weight from Health Connect", onImportHealth)
@@ -383,7 +387,7 @@ internal fun ActionRow(label: String, onClick: () -> Unit) {
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .background(colors.rule.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 15.dp),
         fontFamily = Obs.mono,
         fontSize = 13.sp,
         color = colors.ink,

@@ -10,11 +10,13 @@ import androidx.work.workDataOf
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import md.thomas.openoura.backup.Backup
 import md.thomas.openoura.diag.Diagnostics.log
+import md.thomas.openoura.notify.Reminders
 import uniffi.oura_core.SyncReport
 
 /**
- * The one place a BLE sync actually runs: every path — the 6-hour schedule, the app-start
+ * The one place a BLE sync actually runs: every path — the schedule, the app-start
  * refresh, and the manual "Connect & Sync" button — enqueues this worker (see
  * [SyncScheduler]). It runs the headless [SyncEngine] on a foreground service so a
  * multi-minute history drain survives the app being backgrounded, and forwards live status
@@ -24,6 +26,7 @@ import uniffi.oura_core.SyncReport
  *  - `scheduled` → 5 attempts, exponential backoff capped at 1 min (patient background run)
  *  - `automatic` → the cooldown/resume decision in [SyncEngine.syncAutomaticallyIfNeeded]
  *  - `manual`    → 6 attempts, fixed 3 s (unchanged from the old foreground behaviour)
+ *  - `nearby`    → 2 attempts: Android saw the ring come near ([RingPresenceService])
  *
  * The ring key is never passed through Data — the engine reads it from the Keystore — so no
  * key material is persisted in WorkManager's job database.
@@ -68,6 +71,12 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 onStatus = onStatus,
             )
             SOURCE_AUTOMATIC -> engine.syncAutomaticallyIfNeeded(onStatus = onStatus)
+            SOURCE_NEARBY -> engine.run(
+                maxAttempts = 2,
+                source = source,
+                backoff = SyncEngine.FIXED_3S,
+                onStatus = onStatus,
+            )
             else -> engine.run(
                 maxAttempts = SyncEngine.SCHEDULED_MAX_ATTEMPTS,
                 source = SOURCE_SCHEDULED,
@@ -78,8 +87,12 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         statuses.close()
         publisher.join()
 
+        if (report != null) Backup.enqueueIfDue(applicationContext)
+        runCatching { Reminders.afterSync(applicationContext, synced = report != null) }
+            .onFailure { log("remind", "FAILED: $it") }
+
         // Return success either way: the engine already ran its own in-run retries, and a
-        // periodic worker reschedules itself in six hours regardless. Reporting `retry`
+        // periodic worker reschedules itself regardless. Reporting `retry`
         // here would only add a second, redundant backoff on top of the engine's.
         Result.success(report?.let(::successData) ?: workDataOf(KEY_STATUS to lastStatus))
     }
@@ -97,6 +110,7 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         const val SOURCE_SCHEDULED = "scheduled"
         const val SOURCE_AUTOMATIC = "automatic"
         const val SOURCE_MANUAL = "manual"
+        const val SOURCE_NEARBY = "nearby"
 
         const val KEY_SOURCE = "source"
         const val KEY_STATUS = "status"

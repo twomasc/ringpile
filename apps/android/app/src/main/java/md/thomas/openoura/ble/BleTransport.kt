@@ -10,17 +10,26 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelUuid
+import android.os.PowerManager
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import md.thomas.openoura.diag.Diagnostics.log
 import java.io.ByteArrayOutputStream
 import java.util.UUID
@@ -160,6 +169,17 @@ class BleTransport(
          */
         const val DEFAULT_TIMEOUT_MS = 50_000L
 
+        /** Android may ask the user first, so this is a person's time and not a radio's. */
+        private const val BOND_TIMEOUT_MS = 60_000L
+
+        /** `0x24` installs the auth key: the one frame whose bytes are a secret. */
+        private const val SET_AUTH_KEY = 0x24
+
+        /** A frame as the log may show it. The log is copied into bug reports. */
+        internal fun loggable(data: ByteArray): String =
+            if (data.isNotEmpty() && (data[0].toInt() and 0xff) == SET_AUTH_KEY) "24… (the ring key, not logged)"
+            else data.toHex()
+
         /**
          * Extended history data is `0x2f … 0x43`; legacy history packets use event tags
          * >= 0x41. Walk every length-prefixed packet because one notification can contain
@@ -288,6 +308,51 @@ class BleTransport(
             name.contains(nameContains.lowercase()) && !name.contains("charging case")
         }
 
+    /** The connected ring, once [connect] has returned. */
+    val device: BluetoothDevice? get() = synchronized(lock) { gatt?.device }
+
+    /** An Oura ring this phone has in its own Bluetooth settings, from this app or the official one. */
+    fun rememberedRing(): BluetoothDevice? = bondedRing()
+
+    /**
+     * Pair the connected ring in Android itself, and wait for it. A ring that holds a key hangs
+     * up on a phone that has not done this, and takes new phones only while it is fresh from a
+     * factory reset: so it comes before the key, or the ring is left with a key and no phone
+     * it will talk to.
+     */
+    suspend fun bond(): Boolean {
+        val ring = device ?: return false
+        if (ring.bondState == BluetoothDevice.BOND_BONDED) return true
+        val states = Channel<Int>(Channel.UNLIMITED)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val about = IntentCompat.getParcelableExtra(
+                    intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java
+                )
+                if (about?.address != ring.address) return
+                states.trySendBlocking(intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1))
+            }
+        }
+        ContextCompat.registerReceiver(
+            context, receiver, IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED
+        )
+        try {
+            log("ble", "bonding with ${ring.address}")
+            if (!ring.createBond() && ring.bondState == BluetoothDevice.BOND_NONE) return false
+            val bonded = withTimeoutOrNull(BOND_TIMEOUT_MS) {
+                for (state in states) {
+                    if (state == BluetoothDevice.BOND_BONDED) return@withTimeoutOrNull true
+                    if (state == BluetoothDevice.BOND_NONE) return@withTimeoutOrNull false
+                }
+                false
+            } ?: (ring.bondState == BluetoothDevice.BOND_BONDED)
+            log("ble", "bonded=$bonded")
+            return bonded
+        } finally {
+            context.unregisterReceiver(receiver)
+        }
+    }
+
     private fun BluetoothDevice.safeName(): String =
         try { name ?: "" } catch (_: SecurityException) { "" }
 
@@ -324,17 +389,23 @@ class BleTransport(
             return
         }
         synchronized(lock) { stage = "scanning — no ring advertisement seen yet" }
-        log("ble", "scanning (unfiltered, all matches) — matching service ${RingUuid.service}")
-        // UNFILTERED scan, matching done in onScanResult: an OS-side service filter
-        // reports nothing when the ring isn't advertising, which is indistinguishable
+        // With the screen on: UNFILTERED, matching done in onScanResult. An OS-side service
+        // filter reports nothing when the ring isn't advertising, which is indistinguishable
         // from broken Bluetooth. Seeing (and counting) other devices' advertisements
         // proves the radio works and pins the failure on the ring itself.
+        // With the screen off Android delivers nothing at all to such a scan, so a sync at
+        // night asks for the ring's own service.
+        val screenOn = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+        val filters = if (screenOn) null else listOf(
+            ScanFilter.Builder().setServiceUuid(ParcelUuid(RingUuid.service)).build()
+        )
+        log("ble", "scanning (${if (screenOn) "everything" else "the ring's service only, screen off"})")
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             .build()
         if (scanning.compareAndSet(false, true)) {
-            scanner.startScan(null, settings, scanCallback)
+            scanner.startScan(filters, settings, scanCallback)
         }
     }
 
@@ -659,7 +730,7 @@ class BleTransport(
                 }
                 writeCont = cont
             }
-            log("send", "${data.size}B ${data.toHex()}")
+            log("send", "${data.size}B ${loggable(data)}")
             val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 g.writeCharacteristic(wc, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) ==
                     BluetoothStatusCodes.SUCCESS

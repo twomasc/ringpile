@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +40,7 @@ import md.thomas.openoura.data.Summary
 import md.thomas.openoura.data.WakingActivityTimeline
 import md.thomas.openoura.data.clockLabel
 import md.thomas.openoura.data.wakingActivityTimeline
+import md.thomas.openoura.models.ModelPipeline
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -72,6 +75,7 @@ private fun ReadoutRow(items: List<Pair<String, String>>) {
 }
 
 /** Sleep ⇄ Activity, the two halves of one day. Port of `DayReportView`. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DayReportScreen(
     s: Summary,
@@ -84,22 +88,16 @@ fun DayReportScreen(
     var sleep by remember(day) { mutableStateOf(startOnSleep) }
 
     Column(modifier.fillMaxSize().background(colors.paper)) {
-        Row(
-            Modifier.fillMaxWidth().padding(20.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // Wraps: at a large font size the three do not fit on one line.
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(
-                "‹ back",
-                modifier = Modifier.clickable(onClick = onBack),
-                fontFamily = Obs.mono,
-                fontSize = 13.sp,
-                color = colors.ink2,
-            )
-            Text(day, fontFamily = Obs.mono, fontSize = 13.sp, color = colors.muted)
-            Spacer(Modifier.weight(1f))
+            BackLabel(onBack)
+            Text(day, Modifier.align(Alignment.CenterVertically).weight(1f), fontFamily = Obs.mono, fontSize = 13.sp, color = colors.muted, maxLines = 1)
             Segmented(
                 options = listOf("Sleep", "Activity"),
+                modifier = Modifier.align(Alignment.CenterVertically),
                 selectedIndex = if (sleep) 0 else 1,
                 onSelect = { sleep = it == 0 },
             )
@@ -125,12 +123,14 @@ fun DayReportScreen(
 @Composable
 fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier) {
     val colors = Obs.colors
+    // The core's own figures, from the whole hypnogram. Recomputing them from the 120 cells the
+    // chart draws lost every short awakening. Only a build with its own models does it here.
     val smoothed = remember(night) { night.stages?.takeIf { it.size > 1 }?.let { Sleep.smooth(it, 5) } }
     val metrics = remember(night, smoothed) {
-        smoothed?.let { Sleep.metrics(it, (night.inBedH ?: 0.0) * 3600) }
+        night.metrics ?: smoothed?.let { Sleep.metrics(it, (night.inBedH ?: 0.0) * 3600) }
     }
     val autonomic = remember(night, smoothed) {
-        smoothed?.let {
+        night.autonomic?.takeIf { it.any } ?: smoothed?.let {
             Sleep.autonomic(
                 hr = night.series?.hr ?: emptyList(),
                 hrv = night.series?.hrv ?: emptyList(),
@@ -149,8 +149,28 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier) {
             )
         )
 
+        night.sleepScore?.score?.let { score ->
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "${score.roundToInt()}",
+                    fontFamily = Obs.mono, fontSize = 34.sp, fontWeight = FontWeight.Medium, color = colors.ink,
+                )
+                Text(
+                    "sleep score, from published sleep research. It is not Oura's.",
+                    Modifier.padding(bottom = 6.dp),
+                    fontFamily = Obs.prose, fontSize = 12.sp, color = colors.muted,
+                )
+            }
+        }
+
         if (smoothed != null) {
-            Rule("polysomnograph")
+            Rule(if (night.estimated) "sleep stages · estimate" else "sleep stages")
+            if (night.estimated) {
+                EmptyNote(
+                    "Your ring does not send its own sleep stages, so these are worked out from heart " +
+                        "rate, HRV and movement. Time asleep is the surest part; deep and REM are a guide."
+                )
+            }
             Polysomnograph(night)
             StageLegend()
             StageBar(night.deepPct, night.lightPct, night.remPct, night.wakePct)
@@ -163,24 +183,21 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier) {
                 )
             )
         } else {
-            // The model-free (`lite`) build has no hypnogram — say so rather than
-            // rendering an empty chart frame.
-            EmptyNote(
-                "Sleep staging needs the on-device model build. The raw signals below still " +
-                    "come from the shared core."
-            )
+            // Too little heart rate that night to stage it. Say so rather than draw an empty frame.
+            EmptyNote("Not enough heart rate from this night to work out sleep stages.")
             night.series?.let { if (it.hr.size > 1) Polysomnograph(night) }
         }
 
         metrics?.let { m ->
-            Rule("clinical")
+            Rule("details")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ObsStat("sleep onset", fmtMinutes(m.solMin))
-                ObsStat("rem latency", fmtMinutes(m.remLatencyMin))
-                ObsStat("waso", fmtMinutes(m.wasoMin))
+                ObsStat("time to fall asleep", fmtMinutes(m.solMin))
+                ObsStat("time to first rem", fmtMinutes(m.remLatencyMin))
+                ObsStat("awake in the night", fmtMinutes(m.wasoMin))
                 ObsStat("awakenings", "${m.awakenings}")
-                ObsStat("cycles", "${m.cycles}")
-                ObsStat("fragmentation", "%.1f /h".format(m.fragIndex))
+                ObsStat("sleep cycles", "${m.cycles}")
+                ObsStat("stage changes", "%.1f /h".format(m.fragIndex))
+                night.breathRate?.let { ObsStat("breathing", "%.1f /min".format(it)) }
             }
         }
 
@@ -246,7 +263,7 @@ fun ActivityReport(s: Summary, day: String, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         ReadoutRow(
             listOf(
-                fmtSteps(daily?.steps) to "steps",
+                fmtSteps(daily?.steps) to "steps, est.",
                 fmt(daily?.activeKcal) to "active kcal",
                 fmt(daily?.totalKcal) to "total kcal",
                 fmtKm(daily?.distanceM) to "distance",
@@ -260,31 +277,25 @@ fun ActivityReport(s: Summary, day: String, modifier: Modifier = Modifier) {
             Text(timeline.endCaption, fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
         }
 
-        val points = timeline.points.map { it.met }
-        if (points.isNotEmpty()) {
-            // 3 MET above rest is the conventional moderate-intensity threshold; 1.5 is
-            // the light/sedentary boundary. Bucket width comes from the profile's own
-            // resolution (96 × 15 min in the shared summary).
-            val bucketMin = if (points.size > 1) 24.0 * 60 / (s.activityProfile[day]?.size ?: 96) else 15.0
+        // Counted by the core minute by minute, by the usual limits: 3 MET is a brisk walk.
+        if (daily?.activeMin != null) {
             ReadoutRow(
                 listOf(
-                    "${(points.count { it >= 3.0 } * bucketMin).roundToInt()}m" to "active",
-                    "${(points.count { it in 1.5..3.0 } * bucketMin).roundToInt()}m" to "lightly active",
-                    "%.1f".format(points.max()) to "peak met",
+                    fmtMinutes(daily.activeMin.toDouble()) to "active",
+                    fmtMinutes(daily.lightMin?.toDouble()) to "lightly active",
                 )
             )
         }
+        EmptyNote("Steps and distance are estimates from how hard you moved, not counted steps.")
 
-        Rule("detected sessions")
-        if (sessions.isEmpty()) {
-            EmptyNote(
-                "No sessions detected for this day. Automatic activity detection needs the " +
-                    "on-device model build."
-            )
-        } else {
+        if (sessions.isNotEmpty()) {
+            Rule("detected sessions")
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (w in sessions) SessionRow(w.label, w.durationMin, w.startHM)
             }
+        } else if (ModelPipeline.AVAILABLE) {
+            Rule("detected sessions")
+            EmptyNote("No sessions detected for this day.")
         }
     }
 }
@@ -320,7 +331,7 @@ fun MetProfile(timeline: WakingActivityTimeline, modifier: Modifier = Modifier) 
             close()
         }
         drawPath(area, colors.chart.copy(alpha = 0.14f))
-        drawPath(line, colors.chart.copy(alpha = 0.9f), style = Stroke(1.3f, join = StrokeJoin.Round))
+        drawPath(line, colors.chart.copy(alpha = 0.9f), style = Stroke(1.3.dp.toPx(), join = StrokeJoin.Round))
     }
 }
 
@@ -342,9 +353,10 @@ fun Segmented(options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit
                         if (selected) colors.ink.copy(alpha = 0.08f) else Color.Transparent,
                         RoundedCornerShape(6.dp),
                     )
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
                 fontFamily = Obs.mono,
                 fontSize = 12.sp,
+                maxLines = 1,
                 fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                 color = if (selected) colors.ink else colors.muted,
             )

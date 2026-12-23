@@ -1,0 +1,17 @@
+package md.thomas.openoura.ui
+
+import md.thomas.openoura.data.VitalKind
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class RouteTest {
+    @Test
+    fun `every place reads back as itself`() {
+        val all = listOf(
+            Route.Home, Route.DayReport("2026-12-23", true), Route.DayReport("2026-12-23", false), Route.AllDays,
+            Route.Sync, Route.Profile, Route.SleepDebt, Route.Settings,
+        ) + VitalKind.entries.map { Route.Vital(it) }
+        for (route in all) assertEquals(route, Route.parse(route.format()))
+        assertEquals(Route.Home, Route.parse("somewhere older"))
+    }
+}

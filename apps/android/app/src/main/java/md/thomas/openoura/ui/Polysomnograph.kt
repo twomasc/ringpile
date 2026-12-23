@@ -111,7 +111,7 @@ fun Polysomnograph(night: NightRow, modifier: Modifier = Modifier) {
                 Canvas(Modifier.fillMaxSize()) {
                     val x = size.width * f
                     val h = size.height - with(density) { AXIS_H.toPx() }
-                    drawLine(colors.ink.copy(alpha = 0.85f), Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
+                    drawLine(colors.ink.copy(alpha = 0.85f), Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
                 }
                 Text(
                     text = clockAt(win, f.toDouble()),
@@ -174,7 +174,7 @@ private fun AxisRow(win: NightWindow) {
                         colors.rule.copy(alpha = 0.5f),
                         Offset(x, 0f),
                         Offset(x, size.height * 0.4f),
-                        strokeWidth = 0.5f,
+                        strokeWidth = 0.5.dp.toPx(),
                     )
                 }
             }
@@ -196,7 +196,7 @@ private fun HypnoCanvas(stages: List<Int>, colors: ObsColors) {
 
         for (l in 0..3) {
             val y = yOf(l.toFloat())
-            drawLine(colors.rule.copy(alpha = 0.25f), Offset(0f, y), Offset(size.width, y), strokeWidth = 0.5f)
+            drawLine(colors.rule.copy(alpha = 0.25f), Offset(0f, y), Offset(size.width, y), strokeWidth = 0.5.dp.toPx())
         }
 
         var i = 0
@@ -209,9 +209,9 @@ private fun HypnoCanvas(stages: List<Int>, colors: ObsColors) {
             val x2 = xOf(min(j, n - 1))
             val y = yOf(lvl(code))
             prev?.let { p ->
-                drawLine(colors.rule.copy(alpha = 0.6f), Offset(x1, p), Offset(x1, y), strokeWidth = 0.8f)
+                drawLine(colors.rule.copy(alpha = 0.6f), Offset(x1, p), Offset(x1, y), strokeWidth = 0.8.dp.toPx())
             }
-            drawLine(colors.stage(code), Offset(x1, y), Offset(x2, y), strokeWidth = 2.2f)
+            drawLine(colors.stage(code), Offset(x1, y), Offset(x2, y), strokeWidth = 2.5.dp.toPx())
             prev = y
             i = j
         }
@@ -253,18 +253,19 @@ private fun SignalCanvas(s: SignalLane, ruleColor: Color) {
             s.color.copy(alpha = 0.4f),
             Offset(x0, my),
             Offset(x1, my),
-            strokeWidth = 0.6f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 3f)),
+            strokeWidth = 0.6.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())),
         )
-        drawPath(line, s.color, style = Stroke(1.3f))
+        drawPath(line, s.color, style = Stroke(1.3.dp.toPx()))
     }
 }
 
 private fun buildLanes(night: NightRow, chart: Color): List<Lane> {
     val out = ArrayList<Lane>()
-    night.stages?.takeIf { it.size > 1 }?.let {
-        out.add(Lane("Hypnogram", "", null, Sleep.smooth(it, 5)))
-    }
+    // The whole hypnogram where the core has it, which is smoothed already where it should be.
+    val stages = night.stagesFull?.takeIf { it.size > 1 }
+        ?: night.stages?.takeIf { it.size > 1 }?.let { Sleep.smooth(it, 5) }
+    stages?.let { out.add(Lane("Stages", "", null, it)) }
     fun sig(label: String, unit: String, v: List<Double>?, dp: Int = 0, span: List<Double>? = null) {
         if (v == null || v.size <= 1) return
         // `temp_span` records the actual coverage inside an extended sleep window, so we

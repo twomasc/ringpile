@@ -44,6 +44,32 @@ pub fn summary_json(db_path: String, tz_offset: i64) -> String {
     }
 }
 
+/// A UTC offset and the moment it took effect: the wearer's clock, as the phone knew it.
+#[derive(uniffi::Record)]
+pub struct ClockChange {
+    pub from_unix: f64,
+    pub offset_hours: f64,
+}
+
+/// [`summary_json`] for a phone without the torch models. Two things differ: every moment is
+/// read on the clock the wearer had then (`changes`, in any order), and a night the ring did
+/// not stage itself gets stages estimated from heart rate, HRV and motion, marked
+/// `"staging_source": "signals"`.
+#[uniffi::export]
+pub fn phone_summary_json(db_path: String, changes: Vec<ClockChange>) -> String {
+    let zone = oura_summary::Zone::from_changes(
+        changes.iter().map(|c| (c.from_unix, c.offset_hours)).collect(),
+    );
+    match oura_summary::build_summary_in(
+        std::path::Path::new(&db_path),
+        &zone,
+        &oura_summary::SignalRunner,
+    ) {
+        Ok(v) => v.to_string(),
+        Err(e) => json!({ "error": e.to_string() }).to_string(),
+    }
+}
+
 /// Hourly heart-rate bars for the HR detail screen — one bar per local-clock
 /// hour, `{low, high, mean, count}`, plus the newest quality-gated
 /// reading as `latest`.
@@ -690,14 +716,18 @@ impl RingSession {
             .serial()
             .await
             .map_err(|e| fail(format!("reading the ring serial: {e}")))?;
-        client
-            .set_auth_key(&key)
-            .await
-            .map_err(|e| fail(format!("{e} — is the ring factory-reset?")))?;
-        client
-            .authenticate(&key)
-            .await
-            .map_err(|e| fail(format!("key installed on {serial} but verification failed: {e}")))?;
+        if let Err(refused) = client.set_auth_key(&key).await {
+            // A link that dropped after the key was installed but before the ring's answer
+            // leaves the ring holding this very key. A caller that kept it and tries again
+            // with it is then paired already.
+            if minted || client.authenticate(&key).await.is_err() {
+                return Err(fail(format!("{refused} — is the ring factory-reset?")));
+            }
+        } else {
+            client.authenticate(&key).await.map_err(|e| {
+                fail(format!("key installed on {serial} but verification failed: {e}"))
+            })?;
+        }
         Ok(PairReport {
             serial,
             key_hex: to_hex(&key),
@@ -936,6 +966,98 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(matches!(result, Err(SyncError::Interrupted { reason }) if reason == "background"));
+    }
+
+    /// A ring's side of pairing: it answers its serial, takes a key only while it has none, and
+    /// runs the real challenge against the key it holds.
+    struct FakeRing {
+        key: std::sync::Mutex<Option<[u8; 16]>>,
+        /// Take the next key but let the answer get lost, as when the link drops right there.
+        drop_next_answer: std::sync::atomic::AtomicBool,
+        session: std::sync::Mutex<std::sync::Weak<RingSession>>,
+    }
+
+    impl FakeRing {
+        fn with_key(key: Option<[u8; 16]>) -> Arc<Self> {
+            Arc::new(Self {
+                key: std::sync::Mutex::new(key),
+                drop_next_answer: false.into(),
+                session: Default::default(),
+            })
+        }
+
+        fn connect(self: &Arc<Self>) -> Arc<RingSession> {
+            let session = RingSession::new(Box::new(RingLink(self.clone())));
+            *self.session.lock().unwrap() = Arc::downgrade(&session);
+            session
+        }
+
+        fn answer(&self, request: &[u8]) -> Option<Vec<u8>> {
+            const NONCE: [u8; 15] = [7; 15];
+            match request {
+                [0x18, 0x03, 0x08, ..] => Some([&[0x19, 0x07, 0x00][..], b"RING42"].concat()),
+                [0x24, 0x10, key @ ..] => {
+                    let mut held = self.key.lock().unwrap();
+                    if held.is_some() {
+                        return Some(vec![0x25, 0x01, 0x01]);
+                    }
+                    *held = Some(key.try_into().unwrap());
+                    let lost = self.drop_next_answer.swap(false, std::sync::atomic::Ordering::SeqCst);
+                    (!lost).then(|| vec![0x25, 0x01, 0x00])
+                }
+                [0x2f, 0x01, 0x2b] => Some([&[0x2f, 0x10, 0x2c][..], &NONCE].concat()),
+                [0x2f, 0x11, 0x2d, proof @ ..] => {
+                    let right = self.key.lock().unwrap().is_some_and(|key| {
+                        oura_protocol::auth::encrypt_nonce(&key, &NONCE)[..] == *proof
+                    });
+                    Some(vec![0x2f, 0x02, 0x2e, if right { 0x00 } else { 0x01 }])
+                }
+                _ => None,
+            }
+        }
+    }
+
+    struct RingLink(Arc<FakeRing>);
+    impl BleWriter for RingLink {
+        fn write(&self, data: Vec<u8>) {
+            let session = self.0.session.lock().unwrap().upgrade();
+            if let (Some(session), Some(reply)) = (session, self.0.answer(&data)) {
+                session.push_frame(reply);
+            }
+        }
+    }
+
+    const MINE: &str = "00112233445566778899aabbccddeeff";
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reset_ring_takes_the_key_the_phone_already_saved() {
+        let ring = FakeRing::with_key(None);
+        let report = ring.connect().pair(Some(MINE.into())).await.unwrap();
+        assert_eq!((report.serial.as_str(), report.key_hex.as_str()), ("RING42", MINE));
+        assert_eq!(*ring.key.lock().unwrap(), parse_key(MINE));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_answer_is_mended_by_pairing_again_with_the_same_key() {
+        let ring = FakeRing::with_key(None);
+        ring.drop_next_answer.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Whichever way the first attempt ends, the ring now holds the key...
+        let _ = ring.connect().pair(Some(MINE.into())).await;
+        assert_eq!(*ring.key.lock().unwrap(), parse_key(MINE));
+        // ...refuses to be given one, and is still paired by the attempt after.
+        let report = ring.connect().pair(Some(MINE.into())).await.unwrap();
+        assert_eq!(report.key_hex, MINE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_ring_with_someone_elses_key_is_refused_and_left_alone() {
+        let theirs = Some([9u8; 16]);
+        for mine in [Some(MINE.to_string()), None] {
+            let ring = FakeRing::with_key(theirs);
+            let refused = ring.connect().pair(mine).await.err().unwrap().to_string();
+            assert!(refused.contains("factory-reset"), "{refused}");
+            assert_eq!(*ring.key.lock().unwrap(), theirs);
+        }
     }
 
     #[test]

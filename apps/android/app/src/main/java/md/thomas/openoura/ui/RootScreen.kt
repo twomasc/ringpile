@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,11 +20,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import md.thomas.openoura.data.Summary
 import md.thomas.openoura.data.VitalKind
+import md.thomas.openoura.store.DB
 
 /**
  * The home screen: one scrolling column, no bottom nav — the same shape as `RootView` in
@@ -40,10 +44,14 @@ fun RootScreen(
     onOpenAllDays: () -> Unit,
     onOpenSleepDebt: () -> Unit,
     onOpenVital: (VitalKind) -> Unit,
+    lastSyncAtMs: Long?,
+    profileKnown: Boolean,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = Obs.colors
     val s = vm.summary
+    val context = LocalContext.current
 
     LazyColumn(
         modifier = modifier,
@@ -56,9 +64,15 @@ fun RootScreen(
                 progress = vm.modelProgress,
                 syncBusy = syncBusy,
                 recentlySynced = recentlySynced,
+                lastSyncAtMs = lastSyncAtMs,
                 onOpenSync = onOpenSync,
-                onOpenProfile = onOpenProfile,
+                onOpenSettings = onOpenSettings,
             )
+        }
+
+        if (!DB.file(context).exists() && s?.nights.isNullOrEmpty()) {
+            item { Welcome(onOpenSync, onOpenSettings) }
+            return@LazyColumn
         }
 
         if (s == null) {
@@ -106,17 +120,17 @@ fun RootScreen(
             item { SleepDebtCard(debt, onOpenSleepDebt) }
         }
 
-        s.illness?.let { illness ->
+        (s.illness ?: s.symptoms)?.let { illness ->
             item { IllnessCard(illness) }
         }
 
-        item { CardioCard(s.cardio, s.fitness) }
+        item { CardioCard(s.cardio, s.fitness, profileKnown, onOpenProfile) }
 
         if (days.size > 1) {
             item {
                 Text(
                     "show all ${days.size} days ›",
-                    modifier = Modifier.clickable(onClick = onOpenAllDays),
+                    modifier = Modifier.clickable(onClick = onOpenAllDays).padding(vertical = 14.dp),
                     fontFamily = Obs.mono,
                     fontSize = 13.sp,
                     color = colors.link,
@@ -152,47 +166,66 @@ fun RootScreen(
                         device.batteryPct?.let { "$it%" } ?: "—",
                         accent = if ((device.batteryPct ?: 100) < 20) colors.bad else colors.ink,
                     )
-                    ObsStat("synced", listOfNotNull(device.synced, device.syncedHm).joinToString(" "))
+                    device.syncedUnix?.let { ObsStat("synced", fmtMoment(it)) }
                     ObsStat("days of data", fmt(device.daysOfData))
                     ObsStat("nights", device.nights?.toString() ?: "—")
+                    for (warning in s.clock?.warnings.orEmpty()) EmptyNote(warning)
                 }
             }
         }
     }
 }
 
+/** Before the first sync. */
+@Composable
+private fun Welcome(onOpenSync: () -> Unit, onOpenSettings: () -> Unit) {
+    val colors = Obs.colors
+    Column(Modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("Welcome", fontFamily = Obs.serif, fontSize = 22.sp, color = colors.ink)
+        Text(
+            "This app reads your ring over Bluetooth and keeps everything on this phone. There is no " +
+                "account, and it has no access to the internet.",
+            fontFamily = Obs.prose, fontSize = 14.sp, color = colors.ink2,
+        )
+        ActionRow("Connect your ring", onOpenSync)
+        ActionRow("Restore from a backup", onOpenSettings)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Header(
     loading: Boolean,
     progress: String?,
     syncBusy: Boolean,
     recentlySynced: Boolean,
+    lastSyncAtMs: Long?,
     onOpenSync: () -> Unit,
-    onOpenProfile: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val colors = Obs.colors
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // Wraps: at a large font size the name takes the line, and the two buttons the next.
+        FlowRow(Modifier.fillMaxWidth()) {
             Text(
                 "Open Oura",
+                Modifier.align(Alignment.CenterVertically).weight(1f),
                 fontFamily = Obs.serif,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Medium,
                 color = colors.ink,
+                maxLines = 1,
             )
-            Spacer(Modifier.width(10.dp))
-            ObsTag("beta")
-            Spacer(Modifier.weight(1f))
             Text(
-                "profile",
-                modifier = Modifier.clickable(onClick = onOpenProfile),
+                "settings",
+                modifier = Modifier.clickable(onClick = onOpenSettings).padding(horizontal = 8.dp, vertical = 14.dp),
                 fontFamily = Obs.mono,
                 fontSize = 12.sp,
                 color = colors.ink2,
+                maxLines = 1,
             )
-            Spacer(Modifier.width(14.dp))
             Row(
-                modifier = Modifier.clickable(onClick = onOpenSync),
+                modifier = Modifier.clickable(onClick = onOpenSync).padding(start = 8.dp, top = 14.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // The status light from iOS's SyncIndicatorButton: ink while busy, green
@@ -208,12 +241,19 @@ private fun Header(
                     )
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("sync", fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2)
+                Text("sync", fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2, maxLines = 1)
             }
         }
-        val note = progress ?: if (loading) "reading ring data…" else null
+        val quiet = lastSyncAtMs != null && System.currentTimeMillis() - lastSyncAtMs > 24 * 3_600_000L
+        val note = when {
+            syncBusy -> "talking to the ring…"
+            progress != null -> progress
+            lastSyncAtMs != null -> "last synced ${fmtAgo(System.currentTimeMillis() - lastSyncAtMs)}"
+            loading -> "reading…"
+            else -> null
+        }
         if (note != null) {
-            Text(note, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
+            Text(note, fontFamily = Obs.mono, fontSize = 11.sp, color = if (quiet && !syncBusy) colors.bad else colors.muted)
         }
     }
 }

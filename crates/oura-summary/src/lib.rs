@@ -83,6 +83,44 @@ pub struct ModelInputs<'a> {
     pub sleep_ranges: &'a [[i64; 3]],
 }
 
+/// The wearer's clock: UTC offsets in hours, each from the moment it took effect. Before the
+/// first one, the first holds.
+#[derive(Clone, Debug)]
+pub struct Zone(Vec<(f64, f64)>);
+
+impl Zone {
+    /// One offset for all time.
+    pub fn fixed(tz: impl Into<OffsetHours>) -> Self {
+        Self(vec![(f64::NEG_INFINITY, tz.into().0)])
+    }
+
+    /// `(unix seconds, offset in hours)`, in any order. An empty list is UTC.
+    pub fn from_changes(mut changes: Vec<(f64, f64)>) -> Self {
+        if changes.is_empty() {
+            return Self::fixed(0.0);
+        }
+        changes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Self(changes)
+    }
+
+    pub fn at(&self, unix_s: f64) -> f64 {
+        let after = self.0.partition_point(|&(from, _)| from <= unix_s);
+        self.0[after.saturating_sub(1)].1
+    }
+
+    pub fn latest(&self) -> f64 {
+        self.0[self.0.len() - 1].1
+    }
+
+    fn check(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.0.iter().all(|&(from, tz)| !from.is_nan() && tz.is_finite() && (-24.0..=24.0).contains(&tz)),
+            "invalid UTC offset"
+        );
+        Ok(())
+    }
+}
+
 /// Raw model outputs, matching the Python runners' `--json` shape.
 #[derive(Default)]
 pub struct ModelOutputs {
@@ -90,6 +128,8 @@ pub struct ModelOutputs {
     pub cva: Option<Value>,         // run_cva_model.py
     pub activity: Option<Value>,    // run_activity_model.py
     pub illness: Option<Value>,     // run_illness_model.py (Symptom Radar)
+    /// Same shape as `sleep_batch`, used only for nights that neither it nor the ring staged.
+    pub sleep_estimate: Option<Value>,
 }
 
 /// Runs the torch models. `oura-cli` shells out to Python; the native client runs
@@ -1282,6 +1322,18 @@ pub fn stage_night_from_signals(
     smooth_stages(&refined, 5)
 }
 
+/// No model files: the ring's own stages where it sent them, else an estimate from the signals
+/// ([`stage_nights_from_signals`]). For a phone build without the torch models.
+pub struct SignalRunner;
+impl ModelRunner for SignalRunner {
+    fn run(&self, input: ModelInputs) -> ModelOutputs {
+        ModelOutputs {
+            sleep_estimate: stage_nights_from_signals(input.db, input.sleep_ranges),
+            ..Default::default()
+        }
+    }
+}
+
 /// Fallback batch stager for desktop/CLI runs when the proprietary `.pt` model is
 /// unavailable on the machine. Reads nocturnal `hrv_event` (`0x5d`) and `motion_event`
 /// (`0x47`) streams from `db` and returns the same JSON batch shape as `run_sleep_model.py`.
@@ -2049,14 +2101,18 @@ fn make_digest(hrv: &VitalStat, rhr: &VitalStat) -> String {
             d
         ));
     }
+    // Night to night, HRV moves this much on its own; calling that a dip is noise.
+    let usual = hrv_pct.is_none_or(|p| p.abs() < 8.0) && rhr_delta.is_none_or(|d| d.abs() < 3.0);
     let recovering = match (hrv_pct, rhr_delta) {
-        (Some(p), _) => p >= 0.0,
+        (Some(p), d) => p >= 0.0 && d.is_none_or(|d| d < 3.0),
         (None, Some(d)) => d <= 0.0,
         (None, None) => false,
     };
     let mut s = parts.join(", ");
     if !s.is_empty() {
-        s.push_str(if recovering {
+        s.push_str(if usual {
+            ". About your usual."
+        } else if recovering {
             ". Recovering well."
         } else {
             ". Recovery dipping, take it easy."
@@ -2075,11 +2131,16 @@ pub fn build_summary(
     tz: impl Into<OffsetHours>,
     runner: &dyn ModelRunner,
 ) -> Result<Value> {
-    let tz = tz.into().0;
-    anyhow::ensure!(
-        tz.is_finite() && (-24.0..=24.0).contains(&tz),
-        "invalid UTC offset"
-    );
+    build_summary_in(db, &Zone::fixed(tz), runner)
+}
+
+/// [`build_summary`] on a clock that moves: every moment is read with the offset the
+/// wearer's own clock had right then ([`Zone`]), so a night keeps its time when the
+/// clocks change or the wearer travels.
+pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Result<Value> {
+    zone.check()?;
+    // The offset now, for what takes a single one (the models and the history's length).
+    let tz = zone.latest();
     let db_abs = std::fs::canonicalize(db).unwrap_or_else(|_| {
         std::env::current_dir()
             .map(|d| d.join(db))
@@ -2431,6 +2492,7 @@ pub fn build_summary(
         cva,
         activity: activity_raw,
         illness,
+        sleep_estimate,
     } = runner.run(ModelInputs {
         db,
         tz,
@@ -2460,6 +2522,14 @@ pub fn build_summary(
     // cover — which, in a model-free build, is every night.
     for (start_ds, hypnogram) in ring_hypnograms(&ring_sleeps, &nights, unix_s_at) {
         hyps.entry(start_ds).or_insert(hypnogram);
+    }
+
+    // Last, an estimate from heart rate, HRV and motion, for a night neither a model nor the
+    // ring itself has staged. It says so in `staging_source` ("signals").
+    for h in sleep_estimate.as_ref().and_then(Value::as_array).into_iter().flatten() {
+        if let (Some(start), Some(captured)) = (h["start_ds"].as_i64(), h["captured_unix"].as_i64()) {
+            hyps.entry((start, captured)).or_insert_with(|| h.clone());
+        }
     }
 
     nights.sort_by(|a, b| {
@@ -2578,10 +2648,10 @@ pub fn build_summary(
             _ => None,
         };
         if !complete_staging {
-            incomplete_sleep_days.insert((end_unix as i64 + offset_seconds(tz)).div_euclid(86_400));
+            incomplete_sleep_days.insert((end_unix as i64 + offset_seconds(zone.at(end_unix))).div_euclid(86_400));
         }
         if asleep_s > 0 {
-            let wake_day = (end_unix as i64 + offset_seconds(tz)).div_euclid(86_400);
+            let wake_day = (end_unix as i64 + offset_seconds(zone.at(end_unix))).div_euclid(86_400);
             *asleep_by_day.entry(wake_day).or_default() += asleep_s;
         }
         let raw_lowest_hr = {
@@ -2613,7 +2683,7 @@ pub fn build_summary(
         } else {
             None
         };
-        let wake_ymd = Some(ymd_label(end_unix, tz));
+        let wake_ymd = Some(ymd_label(end_unix, zone.at(end_unix)));
         // The official app's main hypnogram: the 30 s stages folded into 5-minute
         // blocks (Android `SleepPhaseConverter.aggregate30SecTo5Min`).
         let stages_5min = (oura_stages && !full_stages.is_empty())
@@ -2622,11 +2692,11 @@ pub fn build_summary(
         // epochs sit on the 30 s grid floor30(bedtime start), not on start_ds.
         let stages_t0_unix = hyp.and_then(|h| h["stages_t0_unix"].as_f64());
         let mut night_json = json!({
-            "date": date_label(start_unix, tz),
-            "ymd": ymd_label(start_unix, tz),
+            "date": date_label(start_unix, zone.at(start_unix)),
+            "ymd": ymd_label(start_unix, zone.at(start_unix)),
             // The morning you woke up: what the apps group a night under. Computed
             // here so the clients never have to guess it from the clock strings.
-            "wake_ymd": ymd_label(end_unix, tz),
+            "wake_ymd": ymd_label(end_unix, zone.at(end_unix)),
             "start_unix": start_unix.round() as i64,
             "end_unix": end_unix.round() as i64,
             "clock_source": clock.resolve(nt.end_ds, nt.captured_unix).source.label(),
@@ -2638,10 +2708,10 @@ pub fn build_summary(
             "raw_end_ds": nt.raw_end_ds,
             "bedtime_adjusted": nt.start_ds != nt.raw_start_ds || nt.end_ds != nt.raw_end_ds,
             "bedtime_manual": nt.manual_bedtime,
-            "raw_start": hm(raw_start_unix, tz),
-            "raw_end": hm(raw_end_unix, tz),
-            "start": hm(start_unix, tz),
-            "end": hm(end_unix, tz),
+            "raw_start": hm(raw_start_unix, zone.at(raw_start_unix)),
+            "raw_end": hm(raw_end_unix, zone.at(raw_end_unix)),
+            "start": hm(start_unix, zone.at(start_unix)),
+            "end": hm(end_unix, zone.at(end_unix)),
             "in_bed_h": ((nt.end_ds - nt.start_ds) as f64 / 10.0 / 3600.0 * 10.0).round() / 10.0,
             "hrv_ms": night_hrv,
             "rhr": night_rhr,
@@ -2749,6 +2819,9 @@ pub fn build_summary(
     let mut prof_sum: std::collections::BTreeMap<String, [f64; 96]> = Default::default();
     let mut prof_cnt: std::collections::BTreeMap<String, [u32; 96]> = Default::default();
     let mut daily: std::collections::BTreeMap<String, (f64, f64)> = Default::default();
+    // Minutes at moderate effort or more (3 MET and up) and at light effort (1.5 to 3), counted
+    // minute by minute: averaged over a quarter of an hour first, a brisk ten-minute walk is gone.
+    let mut effort: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
     let mut met_min: std::collections::BTreeMap<i64, f64> = Default::default();
     let weight = demo.weight_kg;
     // Resting daily expenditure via ecore's Schofield BMR (by age band + sex), instead
@@ -2774,7 +2847,7 @@ pub fn build_summary(
                 for (i, m) in met.iter().enumerate() {
                     let mv = m.as_f64().unwrap_or(1.0);
                     let unix = unix_s_at(*ds, *cu) + i as f64 * 60.0;
-                    let local = unix + tz * 3600.0;
+                    let local = unix + zone.at(unix) * 3600.0;
                     let day_idx = (local / 86400.0).floor() as i64;
                     let (y, mo, dd) = civil(day_idx);
                     let key = format!("{y:04}-{mo:02}-{dd:02}");
@@ -2790,6 +2863,12 @@ pub fn build_summary(
                     } else {
                         0.0
                     };
+                    let minutes = effort.entry(key.clone()).or_default();
+                    if mv >= 3.0 {
+                        minutes.0 += 1;
+                    } else if mv >= 1.5 {
+                        minutes.1 += 1;
+                    }
                     let e = daily.entry(key).or_insert((0.0, 0.0));
                     e.0 += (mv - 1.0).max(0.0) * weight / 60.0;
                     e.1 += step_rate;
@@ -2837,6 +2916,8 @@ pub fn build_summary(
                     "total_kcal": (bmr_kcal_day + act).round(),
                     "steps": steps_r,
                     "distance_m": distance_m,
+                    "active_min": effort.get(k).map(|m| m.0),
+                    "light_min": effort.get(k).map(|m| m.1),
                 }),
             )
         })
@@ -3012,8 +3093,9 @@ pub fn build_summary(
         "firmware": dev.as_ref().map(|d| d.2.clone()).filter(|s| !s.is_empty()),
         "api_version": dev.as_ref().map(|d| d.3.clone()).filter(|s| !s.is_empty()),
         "mac": dev.as_ref().map(|d| d.4.clone()).filter(|s| !s.is_empty()),
-        "synced": synced_unix.map(|s| date_label(s, tz)),
-        "synced_hm": synced_unix.map(|s| hm(s, tz)),
+        "synced_unix": last_sync,
+        "synced": synced_unix.map(|s| date_label(s, zone.at(s))),
+        "synced_hm": synced_unix.map(|s| hm(s, zone.at(s))),
         "fresh_hours": synced_unix.map(|s| ((now - s) / 3600.0 * 10.0).round() / 10.0),
         "days_of_data": history_stats.elapsed_days,
         "elapsed_days": history_stats.elapsed_days,
@@ -3025,8 +3107,8 @@ pub fn build_summary(
         "nights": nights.len(),
         "battery_pct": battery.map(|b| b.0),
         "battery_v": battery.map(|b| (b.1 as f64 / 1000.0 * 100.0).round() / 100.0),
-        "battery_recorded": battery.and_then(|b| b.2).map(|u| date_label(u, tz)),
-        "battery_recorded_hm": battery.and_then(|b| b.2).map(|u| hm(u, tz)),
+        "battery_recorded": battery.and_then(|b| b.2).map(|u| date_label(u, zone.at(u))),
+        "battery_recorded_hm": battery.and_then(|b| b.2).map(|u| hm(u, zone.at(u))),
         "battery_fresh_hours": battery.and_then(|b| b.2).map(|u| ((now - u) / 3600.0 * 10.0).round() / 10.0),
         // [unix_s, percent] readings for the battery chart; see `battery_history`
         "battery_history": battery_history(&battery_readings, BATTERY_HISTORY_DAYS),
@@ -3140,8 +3222,8 @@ pub fn build_summary(
             "rhr": trend(&rhr_stat),
             "hr": latest_hr.map(|(at, bpm)| json!({
                 "latest": bpm.round(),
-                "date": date_label(at, tz),
-                "hm": hm(at, tz),
+                "date": date_label(at, zone.at(at)),
+                "hm": hm(at, zone.at(at)),
                 "at_unix": at.round() as i64,
             })),
         },
@@ -3151,6 +3233,31 @@ pub fn build_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clock_moves_with_the_wearer() {
+        // Copenhagen's clock went back at 2026-10-25 01:00 UTC; Istanbul from 2026-11-15 12:00 UTC.
+        let autumn = 1_792_890_000.0;
+        let istanbul = 1_794_744_000.0;
+        let zone = Zone::from_changes(vec![(istanbul, 3.0), (0.0, 2.0), (autumn, 1.0)]);
+        assert_eq!(zone.at(autumn - 1.0), 2.0);
+        assert_eq!(zone.at(autumn), 1.0);
+        assert_eq!(zone.at(istanbul + 60.0), 3.0);
+        assert_eq!(zone.at(-5.0), 2.0); // before the first change, the first holds
+        assert_eq!(zone.latest(), 3.0);
+        assert_eq!(Zone::from_changes(vec![]).at(1.0), 0.0);
+        assert_eq!(Zone::fixed(1i64).at(autumn), 1.0);
+        assert!(Zone::from_changes(vec![(0.0, 99.0)]).check().is_err());
+    }
+
+    #[test]
+    fn the_digest_calls_a_small_wobble_usual() {
+        let stat = |latest: f64, base: f64| -> VitalStat { (vec![latest], Some(latest), Some(base)) };
+        assert!(make_digest(&stat(48.0, 50.0), &stat(52.0, 51.0)).ends_with("About your usual."));
+        assert!(make_digest(&stat(40.0, 50.0), &stat(52.0, 51.0)).ends_with("take it easy."));
+        assert!(make_digest(&stat(60.0, 50.0), &stat(50.0, 51.0)).ends_with("Recovering well."));
+        assert!(make_digest(&stat(50.0, 50.0), &stat(56.0, 51.0)).ends_with("take it easy."));
+    }
 
     #[test]
     fn battery_headline_prefers_the_newest_dated_reading() {

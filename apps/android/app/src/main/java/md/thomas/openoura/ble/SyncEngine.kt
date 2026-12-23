@@ -53,6 +53,13 @@ class SyncEngine(private val context: Context) {
 
         private const val FAILED_ATTEMPT_COOLDOWN_MS = 60L * 1000
 
+        /** The ring came near ([RingPresenceService]): not worth a sync this soon after the last. */
+        const val NEARBY_COOLDOWN_MS = 90L * 60 * 1000
+
+        const val REMEMBERED_FROM_BEFORE =
+            "this phone still has the ring in its Bluetooth settings from before the reset. Open " +
+                "Bluetooth settings, forget the ring there, and pair again"
+
         /** Manual/automatic/resume keep the original fixed 3 s pause between attempts. */
         val FIXED_3S: (Int) -> Long = { 3_000L }
 
@@ -76,6 +83,20 @@ class SyncEngine(private val context: Context) {
         private val runLock = Mutex()
 
         fun isRunning(): Boolean = runLock.isLocked
+
+        /** Run [work] with no sync beside it. False, and nothing run, when one is under way. */
+        inline fun exclusively(work: () -> Unit): Boolean {
+            if (!tryHold()) return false
+            try {
+                work()
+            } finally {
+                letGo()
+            }
+            return true
+        }
+
+        @PublishedApi internal fun tryHold(): Boolean = runLock.tryLock()
+        @PublishedApi internal fun letGo() = runLock.unlock()
 
         internal fun isAuthenticationFailure(message: String): Boolean {
             val s = message.lowercase()
@@ -323,34 +344,30 @@ class SyncEngine(private val context: Context) {
     }
 
     /**
-     * Adopt a **factory-reset** ring from the phone alone: connect, install a freshly minted
-     * 16-byte auth key, and save it to the Keystore. Returns the key as 32 hex characters so
-     * the UI can offer a backup — it is the only copy, and a lost key costs another factory
-     * reset. Port of `RingSync.pair` in apps/ios/OuraApp/RingSync.swift.
+     * Adopt a **factory-reset** ring from the phone alone: connect, pair it in Android's own
+     * Bluetooth, install the auth key, and keep the key. Returns it as 32 hex characters.
      *
-     * [existingKeyHex] re-installs a key you already hold instead of minting one. A ring
-     * that still holds a key rejects this; reset it first.
+     * The order is what makes it safe to fail at any point and simply try again. The key is on
+     * disk before the ring sees it ([RingKeyStore.forPairing]), and Android's pairing comes
+     * before the key ([BleTransport.bond]).
      *
      * Shares the process-wide [runLock] with sync: the ring has a single BLE link, so a
      * pair and a sync must never overlap. Returns null if a sync is already running.
      */
-    suspend fun pair(existingKeyHex: String? = null, onStatus: (String) -> Unit): String? {
+    suspend fun pair(onStatus: (String) -> Unit): String? {
         if (!runLock.tryLock()) {
             log("pair", "skipped — a sync is already in progress")
             onStatus("a sync is running — wait for it to finish, then pair")
             return null
         }
         try {
-            return pairLocked(existingKeyHex, onStatus)
+            return pairLocked(onStatus)
         } finally {
             runLock.unlock()
         }
     }
 
-    private suspend fun pairLocked(
-        existingKeyHex: String?,
-        onStatus: (String) -> Unit,
-    ): String? {
+    private suspend fun pairLocked(onStatus: (String) -> Unit): String? {
         if (BlePermissions.missing(context).isNotEmpty()) {
             onStatus("Bluetooth permission is required — grant it and try again")
             return null
@@ -361,6 +378,14 @@ class SyncEngine(private val context: Context) {
             onStatus("looking for a ring on its charger…")
             val t = BleTransport(context, nameContains = "Oura")
             transport = t
+            // A factory reset wipes the ring's side of Android's pairing and not the phone's, and
+            // the two then never understand each other. Not so for one this app made itself,
+            // in an attempt that stopped half way.
+            val remembered = t.rememberedRing()?.address
+            if (remembered != null && remembered != Prefs.of(context).getString(Prefs.BONDED_RING, null)) {
+                onStatus(REMEMBERED_FROM_BEFORE)
+                return null
+            }
             val connected = try {
                 t.connect()
                 true
@@ -372,7 +397,17 @@ class SyncEngine(private val context: Context) {
                 )
                 false
             }
-            return if (connected) installKey(t, existingKeyHex, onStatus) else null
+            if (!connected) return null
+            onStatus("connected — say yes if Android asks to pair…")
+            if (!t.bond()) {
+                onStatus(
+                    "Android could not pair with the ring, so no key was given to it and nothing " +
+                        "has changed. Keep it on its charger next to the phone and try again"
+                )
+                return null
+            }
+            t.device?.address?.let { Prefs.of(context).edit().putString(Prefs.BONDED_RING, it).commit() }
+            return installKey(t, onStatus)
         } finally {
             // Free the ring's single BLE link, exactly as a sync does.
             WakeLockOwner.release("ring-pair")
@@ -382,38 +417,33 @@ class SyncEngine(private val context: Context) {
     }
 
     /** The FFI half of [pair]: one session over a connected link, its frame pump, the key. */
-    private suspend fun installKey(
-        t: BleTransport,
-        existingKeyHex: String?,
-        onStatus: (String) -> Unit,
-    ): String? = coroutineScope {
+    private suspend fun installKey(t: BleTransport, onStatus: (String) -> Unit): String? = coroutineScope {
         val session = RingSession(RingWriter(t, this))
         val pump = launch(Dispatchers.IO) {
             t.notifications().consumeEach { session.pushFrame(it) }
         }
-        onStatus("installing a new key…")
-        val result = runCatching { withContext(Dispatchers.IO) { session.pair(existingKeyHex) } }
+        onStatus("giving the ring its key…")
+        val key = RingKeyStore.forPairing(context)
+        val result = runCatching { withContext(Dispatchers.IO) { session.pair(key) } }
         pump.cancelAndJoin() // stop feeding frames before the session goes away
         session.close()
         result.fold(
             onSuccess = { report ->
-                // Persist BEFORE anything else can fail: the ring now holds this key and
-                // will not hand it back.
-                RingKeyStore.save(context, report.keyHex)
+                RingKeyStore.paired(context, report.keyHex)
                 log(
                     "pair",
                     "paired ${report.serial} minted=${report.minted} " +
                         "fp(sha256)=${secretFingerprint(report.keyHex)}"
                 )
                 onStatus(
-                    "paired with ${report.serial} — key saved to this phone. Back it up: it " +
-                        "can't be read off the ring."
+                    "paired with ${report.serial}. The key is saved on this phone; turn on backup " +
+                        "in Settings, since it can't be read off the ring."
                 )
                 report.keyHex
             },
             onFailure = { e ->
                 log("pair", "FAILED: ${e.message ?: e}")
-                onStatus("pairing failed: ${e.message ?: e}")
+                onStatus("pairing stopped: ${e.message ?: e}. The key is kept, so it is safe to try again")
                 null
             },
         )

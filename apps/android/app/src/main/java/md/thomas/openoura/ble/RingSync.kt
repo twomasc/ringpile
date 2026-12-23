@@ -41,6 +41,11 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
         }
     }
 
+    /** A restored backup brings its own last sync. */
+    fun reread() {
+        lastSuccessfulSyncAtMs = Prefs.of(context).getLong(Prefs.LAST_SUCCESSFUL_SYNC_AT, 0L).takeIf { it > 0 }
+    }
+
     private fun onWorkInfos(infos: List<WorkInfo>) {
         val running = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
         busy = running != null
@@ -82,7 +87,7 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
         private set
 
     /**
-     * "Pair a factory-reset ring": mint a key on this phone and install it on the ring.
+     * "Pair a factory-reset ring": pair it in Android, then give it its key.
      * Runs in the foreground, not through WorkManager — pairing is a one-off the user
      * watches, with the ring on its charger beside the phone. [onPaired] receives the new
      * key so the screen can show it for backup.
@@ -93,7 +98,11 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val key = SyncEngine(context).pair(onStatus = { status = it })
-                if (key != null) onPaired(key)
+                if (key != null) {
+                    onPaired(key)
+                    // The first night's data, and proof that the pairing holds.
+                    sync()
+                }
             } finally {
                 pairing = false
             }

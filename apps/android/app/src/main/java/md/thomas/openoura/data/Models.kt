@@ -84,10 +84,23 @@ data class NightRow(
     val efficiency: Double? = null,
     val stages: List<Int>? = null,
     val series: NightSeries? = null,
+    @SerialName("wake_ymd") val wakeYmd: String? = null,
+    /** "ring" (its own call), "nssa" (a model) or "signals": our estimate from HR, HRV and motion. */
+    @SerialName("staging_source") val stagingSource: String? = null,
+    @SerialName("stages_full") val stagesFull: List<Int>? = null,
+    /** Worked out by the core from the full hypnogram and the real sample times. */
+    val metrics: SleepMetrics? = null,
+    val autonomic: StageAutonomic? = null,
+    @SerialName("sleep_score") val sleepScore: SleepScore? = null,
+    @SerialName("breath_rate") val breathRate: Double? = null,
 ) {
+    val estimated: Boolean get() = stagingSource == "signals"
     val id: String get() = (date ?: "") + (start ?: "")
     val hasHypnogram: Boolean get() = (stages?.size ?: 0) > 1
 }
+
+@Serializable
+data class SleepScore(val score: Double? = null)
 
 @Serializable
 data class DailyStat(
@@ -95,6 +108,8 @@ data class DailyStat(
     @SerialName("total_kcal") val totalKcal: Double? = null,
     val steps: Double? = null,
     @SerialName("distance_m") val distanceM: Double? = null,
+    @SerialName("active_min") val activeMin: Int? = null,
+    @SerialName("light_min") val lightMin: Int? = null,
 )
 
 @Serializable
@@ -161,8 +176,13 @@ data class Device(
     @SerialName("days_of_data") val daysOfData: Double? = null,
     val nights: Int? = null,
     val synced: String? = null,
+    @SerialName("synced_unix") val syncedUnix: Long? = null,
     @SerialName("synced_hm") val syncedHm: String? = null,
 )
+
+/** What the ring's clock could not place on the calendar, in words. */
+@Serializable
+data class ClockReport(val warnings: List<String> = emptyList())
 
 /**
  * Symptom Radar (on-device illness detection). Mirrors the web summary's `illness`
@@ -207,6 +227,9 @@ data class Summary(
     val fitness: Fitness? = null,
     @SerialName("sleep_debt") val sleepDebt: SleepDebtSummary? = null,
     val error: String? = null,
+    /** The core's own Symptom Radar: last night against the wearer's own normal, no model. */
+    val symptoms: IllnessResult? = null,
+    val clock: ClockReport? = null,
     // Filled on-device, not present in the FFI JSON. They round-trip through the local
     // summary cache, which is why they are @Serializable rather than excluded outright.
     val illness: IllnessResult? = null,
@@ -224,6 +247,7 @@ data class Summary(
      * day. Kept identical to the web dashboard's wakeYmd() and Swift's Summary.wakeYmd.
      */
     fun wakeYmd(n: NightRow): String? {
+        n.wakeYmd?.let { return it }
         val ymd = n.ymd ?: return null
         val s = n.start
         val e = n.end

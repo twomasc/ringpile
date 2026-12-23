@@ -1,5 +1,7 @@
 package md.thomas.openoura.data
 
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -24,16 +26,17 @@ internal fun rnd(x: Double): Double = if (x < 0) -floor(-x + 0.5) else floor(x +
 /** One decimal place, matching Reports.swift's `r1`. */
 internal fun r1(x: Double): Double = rnd(x * 10) / 10
 
+@Serializable
 data class SleepMetrics(
-    val asleepMin: Double,
-    val solMin: Double,
-    val remLatencyMin: Double?,
-    val wasoMin: Double,
+    @SerialName("asleep_min") val asleepMin: Double,
+    @SerialName("sol_min") val solMin: Double,
+    @SerialName("rem_latency_min") val remLatencyMin: Double? = null,
+    @SerialName("waso_min") val wasoMin: Double,
     val awakenings: Int,
     val cycles: Int,
-    val fragIndex: Double,
-    val deepFirstHalfPct: Double?,
-    val remFirstHalfPct: Double?,
+    @SerialName("frag_index") val fragIndex: Double,
+    @SerialName("deep_first_half_pct") val deepFirstHalfPct: Double? = null,
+    @SerialName("rem_first_half_pct") val remFirstHalfPct: Double? = null,
 )
 
 /**
@@ -42,13 +45,14 @@ data class SleepMetrics(
  * Like iOS, we align the even-spread `series` to stages by index fraction rather than
  * the server's per-sample timestamps, so values can differ by a hair; see docs/clients.md.
  */
+@Serializable
 data class StageAutonomic(
-    val hrvDeep: Double? = null,
-    val hrvLight: Double? = null,
-    val hrvRem: Double? = null,
-    val hrDeep: Double? = null,
-    val hrLight: Double? = null,
-    val hrRem: Double? = null,
+    @SerialName("hrv_deep") val hrvDeep: Double? = null,
+    @SerialName("hrv_light") val hrvLight: Double? = null,
+    @SerialName("hrv_rem") val hrvRem: Double? = null,
+    @SerialName("hr_deep") val hrDeep: Double? = null,
+    @SerialName("hr_light") val hrLight: Double? = null,
+    @SerialName("hr_rem") val hrRem: Double? = null,
 ) {
     val any: Boolean
         get() = listOf(hrvDeep, hrvLight, hrvRem, hrDeep, hrLight, hrRem).any { it != null }

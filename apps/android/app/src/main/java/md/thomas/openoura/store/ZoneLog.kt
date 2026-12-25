@@ -42,6 +42,12 @@ object ZoneLog {
         Entry(at, zone).takeIf { runCatching { ZoneId.of(zone) }.isSuccess }
     }.sortedBy { it.fromUnix }
 
+    /** Seconds the wearer's clock was from UTC at a moment. */
+    fun clock(context: Context): (Double) -> Double {
+        val all = offsets(load(context), System.currentTimeMillis() / 1000).ifEmpty { listOf(0L to 0.0) }
+        return { at -> (all.lastOrNull { it.first <= at } ?: all.first()).second * 3600 }
+    }
+
     fun changes(context: Context): List<ClockChange> =
         offsets(load(context), System.currentTimeMillis() / 1000)
             .map { (from, hours) -> ClockChange(from.toDouble(), hours) }

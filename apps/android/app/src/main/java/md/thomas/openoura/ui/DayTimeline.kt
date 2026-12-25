@@ -1,0 +1,256 @@
+package md.thomas.openoura.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import md.thomas.openoura.core.Core
+import md.thomas.openoura.data.Sample
+import md.thomas.openoura.data.Signals
+import md.thomas.openoura.data.TimeWindow
+import md.thomas.openoura.data.Timeline
+import md.thomas.openoura.data.VitalKind
+import md.thomas.openoura.store.ZoneLog
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+
+private val HM = DateTimeFormatter.ofPattern("HH:mm")
+private val YMD_HM = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+/** Unix seconds on a clock [offset] seconds from UTC. */
+private fun clock(at: Double, offset: Double, format: DateTimeFormatter): String =
+    Instant.ofEpochSecond(at.toLong()).atOffset(ZoneOffset.ofTotalSeconds(offset.toInt())).format(format)
+
+private val WIDTHS = listOf(24.0 to "24 h", 6.0 to "6 h", 1.0 to "1 h")
+
+/** Every measurement of one kind on a timeline: a day, zoomed as far in as ten minutes. */
+@Composable
+internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
+    val colors = Obs.colors
+    val context = LocalContext.current
+    val offsetAt = remember { ZoneLog.clock(context) }
+    var now by remember { mutableDoubleStateOf(System.currentTimeMillis() / 1000.0) }
+    var window by remember(kind) { mutableStateOf<TimeWindow?>(null) }
+    var signals by remember(kind) { mutableStateOf<Signals?>(null) }
+    // What has been read reaches past the window on both sides, so a drag has something to show.
+    var read by remember(kind) { mutableStateOf<TimeWindow?>(null) }
+    var picked by remember(kind) { mutableStateOf<Sample?>(null) }
+
+    LaunchedEffect(kind, refresh) {
+        now = System.currentTimeMillis() / 1000.0
+        read = null
+        val newest = withContext(Dispatchers.IO) { Core.signals(context, now, now) }.newest(kind)
+        if (window == null) window = TimeWindow.opening(24 * TimeWindow.HOUR, newest, now)
+    }
+    LaunchedEffect(kind, refresh, window) {
+        val w = window ?: return@LaunchedEffect
+        val have = read
+        if (have != null && w.start >= have.start && (w.end <= have.end || have.end >= now)) return@LaunchedEffect
+        delay(120) // still moving
+        val reach = TimeWindow(w.end + 24 * TimeWindow.HOUR, w.width + 72 * TimeWindow.HOUR)
+        signals = withContext(Dispatchers.IO) { Core.signals(context, reach.start, reach.end) }
+        read = reach
+    }
+
+    val w = window
+    val got = signals
+    if (w == null || got == null) return EmptyNote("Reading…")
+    got.error?.let { return EmptyNote("Could not read the measurements: $it") }
+
+    val offset = offsetAt(w.middle)
+    val all = remember(got, kind) { got.of(kind) }
+    val shown = remember(all, w) { all.filter { w.shows(it.at) } }
+    val at = picked?.takeIf { w.shows(it.at) } ?: shown.lastOrNull()
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ObsTag(at?.let { clock(it.at, offset, YMD_HM) } ?: "nothing here")
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    at?.let { fmt(it.value, kind.decimals) } ?: "-",
+                    fontFamily = Obs.mono, fontSize = 40.sp, fontWeight = FontWeight.Medium, color = colors.ink,
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(kind.unit, Modifier.padding(bottom = 6.dp), fontFamily = Obs.mono, fontSize = 13.sp, color = colors.ink2)
+            }
+        }
+        Segmented(
+            options = WIDTHS.map { it.second },
+            selectedIndex = WIDTHS.indexOfFirst { abs(it.first * TimeWindow.HOUR - w.width) < 1 },
+            onSelect = { i ->
+                val width = WIDTHS[i].first * TimeWindow.HOUR
+                // Zoom in on what was touched; with nothing touched, on the newest there is.
+                window = picked?.takeIf { w.shows(it.at) }?.let { w.zoomed(w.width / width, it.at, now) }
+                    ?: TimeWindow.opening(width, got.newest(kind)?.takeIf { w.shows(it) } ?: shown.lastOrNull()?.at ?: got.newest(kind), now)
+            },
+        )
+        TimeChart(kind, shown, w, offset, picked, onPick = { picked = it }) { moved -> window = moved(window ?: w, now) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { ActionRow("‹ earlier") { picked = null; window = w.panned(-w.width, now) } }
+            if (w.end < now - 1) ActionRow("later ›") { picked = null; window = w.panned(w.width, now) }
+        }
+        if (shown.isNotEmpty()) {
+            val low = shown.minBy { it.value }
+            val high = shown.maxBy { it.value }
+            Column(Modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ObsStat("average", "${fmt(shown.map { it.value }.average(), kind.decimals)} ${kind.unit}")
+                ObsStat("highest", "${fmt(high.value, kind.decimals)}  ${clock(high.at, offset, HM)}")
+                ObsStat("lowest", "${fmt(low.value, kind.decimals)}  ${clock(low.at, offset, HM)}")
+                ObsStat("measurements", "${shown.size}")
+            }
+        }
+        Said("Drag to go back in time, pinch to zoom, touch to read a point.")
+        Said(
+            when (kind) {
+                VitalKind.HEART_RATE -> "The ring measures your pulse now and then through the day and closely at night. " +
+                    "New measurements come with a sync."
+                VitalKind.HRV -> "Averages of five minutes each. The ring measures HRV while you rest or sleep, so most of the day is empty."
+                VitalKind.TEMP -> "Skin temperature is only measured reliably while you sleep."
+                VitalKind.OXYGEN -> "Blood oxygen is measured while you sleep."
+            }
+        )
+    }
+}
+
+@Composable
+private fun TimeChart(
+    kind: VitalKind,
+    shown: List<Sample>,
+    window: TimeWindow,
+    offset: Double,
+    picked: Sample?,
+    onPick: (Sample?) -> Unit,
+    onMove: ((TimeWindow, Double) -> TimeWindow) -> Unit,
+) {
+    val colors = Obs.colors
+    val measurer = rememberTextMeasurer()
+    val label = TextStyle(fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
+    val points = remember(shown, window) { Timeline.thinned(shown, window) }
+    // The gestures outlive a recomposition, so they read these and not what they started with.
+    val live by rememberUpdatedState(window)
+    val near by rememberUpdatedState(shown)
+    val gutter = 34f
+
+    Canvas(
+        Modifier.fillMaxWidth().height(230.dp).clipToBounds()
+            .semantics {
+                contentDescription = "${kind.title}, ${shown.size} measurements from " +
+                    "${clock(window.start, offset, YMD_HM)} to ${clock(window.end, offset, YMD_HM)}"
+            }
+            .pointerInput(kind) {
+                detectTapGestures {
+                    val left = gutter * density
+                    val at = live.start + (it.x - left) / (size.width - left) * live.width
+                    onPick(near.minByOrNull { s -> abs(s.at - at) })
+                }
+            }
+            .pointerInput(kind) {
+                detectHorizontalDragGestures { change, by ->
+                    change.consume()
+                    val seconds = -by / (size.width - gutter * density) * live.width
+                    onMove { w, now -> w.panned(seconds, now) }
+                }
+            }
+            .pointerInput(kind) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        if (event.changes.count { it.pressed } >= 2) {
+                            val zoom = event.calculateZoom()
+                            val left = gutter * density
+                            val part = ((event.calculateCentroid().x - left) / (size.width - left)).coerceIn(0f, 1f)
+                            if (zoom != 1f) onMove { w, now -> w.zoomed(zoom.toDouble(), w.start + part * w.width, now) }
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            }
+    ) {
+        val left = gutter * density
+        val floor = size.height - 22.dp.toPx()
+        val ceiling = 8.dp.toPx()
+        fun x(at: Double) = left + (size.width - left) * ((at - window.start) / window.width).toFloat()
+
+        for (t in Timeline.ticks(window, offset)) {
+            val text = measurer.measure(clock(t, offset, HM), label)
+            drawLine(colors.rule, Offset(x(t), ceiling), Offset(x(t), floor), 0.75.dp.toPx())
+            val room = (x(t) - text.size.width / 2).coerceIn(left, size.width - text.size.width)
+            drawText(text, topLeft = Offset(room, size.height - text.size.height))
+        }
+        if (points.isEmpty()) {
+            val text = measurer.measure("no measurements in this stretch", label)
+            drawText(text, topLeft = Offset(left + (size.width - left - text.size.width) / 2, floor / 2))
+            return@Canvas
+        }
+        val low = points.minOf { it.value }
+        val high = points.maxOf { it.value }
+        val pad = ((high - low) * 0.12).coerceAtLeast(if (kind.decimals > 0) 0.2 else 2.0)
+        val bottom = low - pad
+        val top = high + pad
+        fun y(value: Double) = floor - (floor - ceiling) * ((value - bottom) / (top - bottom)).toFloat()
+
+        for (step in 0..3) {
+            val value = bottom + (top - bottom) * (step + 0.5) / 4
+            val text = measurer.measure(fmt(value, kind.decimals), label)
+            drawLine(colors.rule, Offset(left, y(value)), Offset(size.width, y(value)), 0.75.dp.toPx())
+            drawText(text, topLeft = Offset(left - text.size.width - 6.dp.toPx(), y(value) - text.size.height / 2))
+        }
+        val dots = points.size <= 120
+        for (run in Timeline.runs(points, silence = maxOf(1200.0, window.width / 60))) {
+            val path = Path()
+            run.forEachIndexed { i, s -> if (i == 0) path.moveTo(x(s.at), y(s.value)) else path.lineTo(x(s.at), y(s.value)) }
+            drawPath(path, colors.ink, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            if (dots || run.size == 1) for (s in run) drawCircle(colors.ink, 2.2.dp.toPx(), Offset(x(s.at), y(s.value)))
+        }
+        picked?.takeIf { window.shows(it.at) }?.let {
+            val at = Offset(x(it.at), y(it.value).coerceIn(ceiling, floor))
+            drawLine(colors.ink.copy(alpha = 0.35f), Offset(at.x, ceiling), Offset(at.x, floor), 1.dp.toPx())
+            drawCircle(colors.paper, 7.dp.toPx(), at)
+            drawCircle(colors.ink, 5.dp.toPx(), at)
+        }
+    }
+}

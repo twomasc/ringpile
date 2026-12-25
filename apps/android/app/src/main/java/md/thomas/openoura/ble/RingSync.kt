@@ -28,6 +28,14 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
         private set
     var lastSummary by mutableStateOf<SyncSummary?>(null)
         private set
+    /** What stopped the newest sync that ran, or null when it went through. */
+    var trouble by mutableStateOf<Trouble?>(null)
+        private set
+    /** While [busy]: the ring has answered, and how far its history has come. */
+    var linked by mutableStateOf(false)
+        private set
+    var drain by mutableStateOf<Drain?>(null)
+        private set
     var lastSuccessfulSyncAtMs by mutableStateOf<Long?>(null)
         private set
 
@@ -50,23 +58,37 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
         val running = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
         busy = running != null
 
-        val succeeded = infos.filter { it.state == WorkInfo.State.SUCCEEDED }
+        // Every kind of sync leaves its last result behind; only the newest is the truth. One that
+        // was skipped (just synced, or another under way) has nothing to say.
+        val finished = infos.filter { it.state.isFinished }
+            .map { it.outputData }
+            .filter { !it.getString(RingSyncWorker.KEY_STATUS).isNullOrEmpty() }
+            .maxByOrNull { it.getLong(RingSyncWorker.KEY_AT, 0L) }
+        linked = running?.progress?.getBoolean(RingSyncWorker.KEY_LINKED, false) ?: false
+        drain = running?.progress
+            ?.takeIf { it.getBoolean(RingSyncWorker.KEY_DRAINING, false) }
+            ?.let { p ->
+                Drain(
+                    fraction = p.getFloat(RingSyncWorker.KEY_FRACTION, -1f).takeIf { it >= 0f },
+                    events = p.getLong(RingSyncWorker.KEY_EVENTS, 0L),
+                    secondsLeft = p.getInt(RingSyncWorker.KEY_SECONDS_LEFT, -1).takeIf { it >= 0 },
+                )
+            }
         if (running != null) {
             running.progress.getString(RingSyncWorker.KEY_STATUS)
                 ?.takeIf { it.isNotEmpty() }
                 ?.let { status = it }
         } else {
-            // A finished run leaves its terminal message in output Data — prefer a success,
-            // otherwise any finished run's message (the failure explanation).
-            val terminal = succeeded.ifEmpty { infos.filter { it.state.isFinished } }
-            terminal.firstNotNullOfOrNull {
-                it.outputData.getString(RingSyncWorker.KEY_STATUS)?.takeIf { s -> s.isNotEmpty() }
-            }?.let { status = it }
+            finished?.getString(RingSyncWorker.KEY_STATUS)?.let { status = it }
+            trouble = finished?.getString(RingSyncWorker.KEY_TROUBLE)
+                ?.let { name -> Trouble.entries.firstOrNull { it.name == name } }
         }
 
         // A newly succeeded run publishes its summary; refresh the last-sync timestamp from
         // the same prefs the worker wrote.
-        val summary = succeeded.firstNotNullOfOrNull { SyncSummary.fromData(it.outputData) }
+        val summary = infos.filter { it.state.isFinished }
+            .sortedByDescending { it.outputData.getLong(RingSyncWorker.KEY_AT, 0L) }
+            .firstNotNullOfOrNull { SyncSummary.fromData(it.outputData) }
         if (summary != null && summary != lastSummary) {
             lastSummary = summary
             lastSuccessfulSyncAtMs =
@@ -86,6 +108,10 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
     var pairing by mutableStateOf(false)
         private set
 
+    /** Android is asking whether to pair, and does not always show it: it may be a silent notification. */
+    var asking by mutableStateOf(false)
+        private set
+
     /**
      * "Pair a factory-reset ring": pair it in Android, then give it its key.
      * Runs in the foreground, not through WorkManager — pairing is a one-off the user
@@ -97,7 +123,7 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
         pairing = true
         viewModelScope.launch {
             try {
-                val key = SyncEngine(context).pair(onStatus = { status = it })
+                val key = SyncEngine(context).pair(onStatus = { status = it }, onAsking = { asking = it })
                 if (key != null) {
                     onPaired(key)
                     // The first night's data, and proof that the pairing holds.
@@ -107,6 +133,29 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
                 pairing = false
             }
         }
+    }
+
+    /** The pulse as it is measured now, and the last one after that; null until asked for. */
+    var pulse by mutableStateOf<LivePulse?>(null)
+        private set
+    private var measuring: SyncEngine? = null
+
+    fun measurePulse() {
+        if (pulse?.busy == true) return
+        val engine = SyncEngine(context).also { measuring = it }
+        pulse = LivePulse(LivePulse.Phase.REACHING)
+        viewModelScope.launch {
+            try {
+                engine.pulse { pulse = it }
+            } finally {
+                measuring = null
+                if (pulse?.busy == true) pulse = null
+            }
+        }
+    }
+
+    fun stopPulse() {
+        measuring?.stopPulse()
     }
 
     fun resetLocalDatabase() {
@@ -122,7 +171,7 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
             .remove(Prefs.SYNC_INCOMPLETE)
             .remove(Prefs.LAST_AUTOMATIC_ATTEMPT_AT)
             .apply()
-        status = "local sync database reset — run Connect & Sync again"
+        status = "local sync database reset — sync again"
         log("db", "writable sync database reset")
     }
 }

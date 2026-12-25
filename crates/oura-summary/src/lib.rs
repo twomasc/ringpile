@@ -15,6 +15,7 @@
 pub mod hourly_hr;
 pub mod research_export;
 pub mod ring_time;
+pub mod signals;
 pub mod sleep_score;
 pub mod symptoms;
 
@@ -2119,7 +2120,7 @@ fn make_digest(hrv: &VitalStat, rhr: &VitalStat) -> String {
         });
     }
     if s.is_empty() {
-        s = "Synced. Not enough history yet for trends.".into();
+        s = "Comparisons with your usual start after a few nights.".into();
     }
     s
 }

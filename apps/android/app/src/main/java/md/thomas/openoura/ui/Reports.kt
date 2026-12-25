@@ -2,6 +2,8 @@ package md.thomas.openoura.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -345,7 +347,8 @@ fun MetProfile(timeline: WakingActivityTimeline, modifier: Modifier = Modifier) 
 fun Segmented(options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val colors = Obs.colors
     Row(
-        modifier.background(colors.paper, RoundedCornerShape(6.dp)),
+        // Scrolls when large text makes the choices wider than the screen.
+        modifier.background(colors.paper, RoundedCornerShape(6.dp)).horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         options.forEachIndexed { i, label ->

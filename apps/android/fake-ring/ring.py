@@ -2,7 +2,7 @@
 fresh from a reset it bonds with anyone and takes a key; once it holds one it hangs up on a phone that
 is not bonded, and bonds with nobody new. Commands, one per line, in ./cmd:
   adv on|off     lose-answer (next key: take it, then drop the link)     battery N     state"""
-import asyncio, json, os, struct, sys, time, logging
+import asyncio, json, math, os, struct, sys, time, logging
 from bumble.device import Device, AdvertisingData, AdvertisingType
 from bumble.transport import open_transport_or_link
 from bumble.gatt import Service, Characteristic, CharacteristicValue
@@ -60,6 +60,11 @@ async def main():
                 return await send(conn, bytes([0x2f, 2, 0x2e, 0 if right else 1]))
             if not authed.get(conn.handle): return say("not authenticated: silent")
             if d[0] == 0x16: return await send(conn, b"\x17\x01\0")
+            if d[:4] == b"\x2f\x03\x26\x02":  # live pulse: 02 starts a stream of beats, 00 ends it
+                on, S["live"] = S.get("live"), d[4] == 2
+                if S["live"] and not on: asyncio.ensure_future(beats(conn))
+                return await send(conn, b"\x2f\x03\x27\x02\0")
+            if d[:4] == b"\x2f\x03\x22\x02": return await send(conn, b"\x2f\x03\x23\x02\0")
             if d[0] == 0x12:
                 event(0x42, d[2:6] + bytes([d[10] if len(d) > 10 else 0])); return await send(conn, b"\x13\x05\0\0\0\0\0")
             if d[0] == 0x28: return await send(conn, b"\x29\x01\0")
@@ -72,6 +77,14 @@ async def main():
                 await send(conn, *[bytes([tag, 4 + len(b)]) + struct.pack("<I", at) + b for at, tag, b in rows])
                 return await send(conn, b"\x11\x08" + bytes([len(rows), 0]) + struct.pack("<I", 0) + b"\0\0")
             say("   (no answer)")
+        async def beats(conn):
+            say("*** live pulse on"); n = 0
+            await asyncio.sleep(3)
+            while S["live"] and conn.handle in dev.connections:
+                n += 1; ibi = int(900 + 90 * math.sin(n / 3))
+                await send(conn, b"\x2f\x0f\x28\x02\x01\x02\0\0" + bytes([ibi & 255, 0x10 | ibi >> 8]) + b"\0\0\0\0\x42\x0c\x7f")
+                await asyncio.sleep(ibi / 1000)
+            say("*** live pulse off after", n, "beats")
         dev.add_service(Service(B % "0001", [
             Characteristic(B % "0002", Characteristic.Properties.WRITE | Characteristic.Properties.WRITE_WITHOUT_RESPONSE, Characteristic.WRITEABLE, CharacteristicValue(write=on_write)), out]))
         class Asks(PairingDelegate):

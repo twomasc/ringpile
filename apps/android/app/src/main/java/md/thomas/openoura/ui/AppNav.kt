@@ -39,7 +39,7 @@ sealed interface Route {
     data object Sync : Route
     data object Profile : Route
     data object SleepDebt : Route
-    data class Vital(val kind: VitalKind) : Route
+    data class Vital(val kind: VitalKind, val day: Boolean = false) : Route
     data object Settings : Route
 
     /** One line that [parse] reads back, so the place survives a rotation, dark mode and a killed process. */
@@ -50,7 +50,7 @@ sealed interface Route {
         Sync -> "sync"
         Profile -> "profile"
         SleepDebt -> "debt"
-        is Vital -> "vital ${kind.name}"
+        is Vital -> "vital ${kind.name}" + if (day) " day" else ""
         Settings -> "settings"
     }
 
@@ -63,7 +63,7 @@ sealed interface Route {
                 "sync" -> Sync
                 "profile" -> Profile
                 "debt" -> SleepDebt
-                "vital" -> Vital(VitalKind.valueOf(parts[1]))
+                "vital" -> Vital(VitalKind.valueOf(parts[1]), parts.getOrNull(2) == "day")
                 "settings" -> Settings
                 else -> Home
             }
@@ -143,6 +143,10 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             onOpenAllDays = { go(Route.AllDays) },
             onOpenSleepDebt = { go(Route.SleepDebt) },
             onOpenVital = { go(Route.Vital(it)) },
+            onOpenPulse = { go(Route.Vital(VitalKind.HEART_RATE, day = true)) },
+            pulse = ring.pulse,
+            onMeasure = ring::measurePulse,
+            onStopMeasuring = ring::stopPulse,
             lastSyncAtMs = ring.lastSuccessfulSyncAtMs,
             profileKnown = profileKnown,
             onOpenSettings = { go(Route.Settings) },
@@ -171,13 +175,15 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
         is Route.Vital -> if (s != null) VitalTrendScreen(
             s = s,
             kind = r.kind,
+            startOnDay = r.day,
             onBack = ::back,
         )
 
         Route.Sync -> SyncScreen(
             ring = ring,
+            s = s,
             onBack = ::back,
-            onSynced = { vm.reload() },
+            onOpenSettings = { go(Route.Settings) },
         )
 
         Route.Settings -> SettingsScreen(

@@ -34,7 +34,21 @@ object Sealed {
     const val MIN_PASSWORD = 8
 
     class WrongPassword : IOException("the password does not open this backup, or the file is damaged")
-    class NotABackup : IOException("this is not an Open Oura backup")
+    class NotABackup : IOException("this is not a Ringpile backup")
+
+    /** Whether a backup needs its password: told by how it begins. */
+    fun isSealed(file: InputStream): Boolean {
+        val start = ByteArray(MAGIC.size)
+        var filled = 0
+        while (filled < start.size) {
+            val n = file.read(start, filled, start.size - filled)
+            if (n < 0) break
+            filled += n
+        }
+        if (start.contentEquals(MAGIC)) return true
+        if (filled > 4 && start[0] == 'P'.code.toByte() && start[1] == 'K'.code.toByte()) return false
+        throw NotABackup()
+    }
 
     /** The password's key and the salt it was made with. The password itself is never kept. */
     class Key(val bytes: ByteArray, val salt: ByteArray, val rounds: Int = ROUNDS) {

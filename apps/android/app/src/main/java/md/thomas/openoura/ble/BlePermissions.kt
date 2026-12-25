@@ -30,10 +30,10 @@ object BlePermissions {
     /** Plain-language explanation for the sync screen when a grant is outstanding. */
     fun rationale(): String =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            "Open Oura needs Nearby devices permission to find and talk to your ring. " +
+            "Ringpile needs Nearby devices permission to find and talk to your ring. " +
                 "It never uses it for location."
         } else {
             "On this Android version a Bluetooth scan requires the Location permission. " +
-                "Open Oura never reads your location — it only looks for the ring."
+                "Ringpile never reads your location — it only looks for the ring."
         }
 }

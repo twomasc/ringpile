@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import md.thomas.openoura.ble.LivePulse
 import md.thomas.openoura.data.Summary
 import md.thomas.openoura.data.VitalKind
 import md.thomas.openoura.store.DB
@@ -45,6 +46,10 @@ fun RootScreen(
     onOpenAllDays: () -> Unit,
     onOpenSleepDebt: () -> Unit,
     onOpenVital: (VitalKind) -> Unit,
+    onOpenPulse: () -> Unit,
+    pulse: LivePulse?,
+    onMeasure: () -> Unit,
+    onStopMeasuring: () -> Unit,
     lastSyncAtMs: Long?,
     profileKnown: Boolean,
     onOpenSettings: () -> Unit,
@@ -97,6 +102,8 @@ fun RootScreen(
                 }
             }
         }
+
+        item { PulseCard(pulse, refresh = s, onMeasure, onStopMeasuring, onOpenPulse) }
 
         s.digest?.takeIf { it.isNotBlank() }?.let { digest ->
             item { Text(digest, fontFamily = Obs.prose, fontSize = 16.sp, color = colors.ink) }
@@ -208,7 +215,7 @@ private fun Header(
         // Wraps: at a large font size the name takes the line, and the two buttons the next.
         FlowRow(Modifier.fillMaxWidth()) {
             Text(
-                "Open Oura",
+                "Ringpile",
                 Modifier.align(Alignment.CenterVertically).weight(1f),
                 fontFamily = Obs.serif,
                 fontSize = 26.sp,

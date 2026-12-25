@@ -28,7 +28,7 @@ object SyncNotifications {
         if (nm.getNotificationChannel(CHANNEL) != null) return
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Ring sync", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Shown only while Open Oura is talking to your ring."
+                description = "Shown only while Ringpile is talking to your ring."
                 setShowBadge(false)
             }
         )

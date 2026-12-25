@@ -330,7 +330,7 @@ enum class VitalKind {
 
     val caption: String
         get() = when (this) {
-            HRV -> "RMSSD from the longest sleep of each morning"
+            HRV -> "Your average HRV (RMSSD) through the whole night, one number a night. Compare it with yourself, not with others."
             HEART_RATE -> "Nightly minimum resting heart rate"
             TEMP -> "Nightly skin temperature"
             OXYGEN -> "Nightly average blood oxygen"

@@ -66,19 +66,19 @@ fun SettingsScreen(onOpenProfile: () -> Unit, onRestored: () -> Unit, onBack: ()
     }
 }
 
-private enum class Ask { NOTHING, NEW_PASSWORD, OPEN_PASSWORD }
-
 @Composable
 private fun BackupPart(onRestored: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf(Backup.state(context)) }
-    var ask by remember { mutableStateOf(Ask.NOTHING) }
-    var password by remember { mutableStateOf("") }
-    var again by remember { mutableStateOf("") }
     var note by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf<String?>(null) }
+    var lock by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
     var sure by remember { mutableStateOf(false) }
+    // The file picked to restore from, and whether it has a password.
+    var found by remember { mutableStateOf<Pair<Uri, Boolean>?>(null) }
 
     fun work(saying: String, what: suspend () -> String?) {
         working = saying
@@ -94,77 +94,110 @@ private fun BackupPart(onRestored: () -> Unit) {
         }
     }
 
-    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Backup.MIME)) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val chosen = password
-        password = ""; again = ""; ask = Ask.NOTHING
-        work("backing up…") {
+    fun place(uri: Uri?) {
+        if (uri == null) return
+        val chosen = password.takeIf { lock }
+        password = ""; again = ""; lock = false
+        work("saving…") {
             Backup.turnOn(context, uri, chosen)
             Backup.writeNow(context)?.let { "It could not be saved there: $it" }
-                ?: "Saved. From now on it is saved again by itself, about once a day."
         }
     }
+    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Backup.MIME), ::place)
+    val createLocked = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Backup.LOCKED_MIME), ::place)
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val chosen = password
-        password = ""; ask = Ask.NOTHING
-        work("restoring…") {
-            val about = Backup.restore(context, uri, chosen)
-            withContext(Dispatchers.Main) { onRestored() }
-            "Restored the backup from ${fmtMoment(about.createdAtUnix)}. If the ring will not connect to " +
-                "this phone, factory-reset it and pair it again: it gets the same key and keeps its history."
-        }
+        if (uri != null) work("looking at the file…") { found = uri to Backup.isLocked(context, uri); null }
     }
 
     Rule("backup")
-    Said(
-        "Your nights exist only on this phone. A backup puts all of it in one file, locked with a " +
-            "password, in Google Drive or anywhere else you keep files."
-    )
-    working?.let { Said(it) }
+    val waiting = working
+    val chosen = found
+    if (waiting != null) {
+        Said(waiting, strong = true)
+        return
+    }
     note?.let { Said(it, strong = true) }
 
-    if (working == null) when (ask) {
-        Ask.NOTHING -> {
-            if (state.on) {
-                ObsStat("file", state.fileName ?: "")
-                ObsStat("last saved", state.doneAtMs?.let { fmtMoment(it / 1000) } ?: "not yet")
-                state.problem?.let { Said("Last time it failed: $it", strong = true) }
-                ActionRow("Back up now") {
-                    work("backing up…") { Backup.writeNow(context)?.let { "It could not be saved: $it" } ?: "Saved." }
-                }
-                ActionRow(if (sure) "Tap again to stop backing up" else "Stop backing up") {
-                    if (sure) { Backup.turnOff(context); state = Backup.state(context) }
-                    sure = !sure
-                }
-            } else {
-                ActionRow("Turn on backup") { ask = Ask.NEW_PASSWORD; note = null }
-            }
-            ActionRow("Restore from a backup") { ask = Ask.OPEN_PASSWORD; note = null }
-        }
-        Ask.NEW_PASSWORD -> {
-            Said(
-                "Choose a password and write it down. Without it nobody can open the backup, you included.",
-                strong = true,
-            )
-            Secret("password, at least ${Sealed.MIN_PASSWORD} characters", password) { password = it }
-            Secret("the same again", again) { again = it }
-            val ready = password.length >= Sealed.MIN_PASSWORD && password == again
-            if (again.isNotEmpty() && password != again) Said("The two are not the same yet.")
-            if (ready) ActionRow("Choose where to keep it") { create.launch(Backup.FILE_NAME) }
-            ActionRow("Cancel") { ask = Ask.NOTHING; password = ""; again = "" }
-        }
-        Ask.OPEN_PASSWORD -> {
-            Said("This replaces what the app holds now with what is in the backup.", strong = true)
+    if (chosen != null) {
+        val (uri, locked) = chosen
+        Said("This replaces what the app holds now with what is in the backup.", strong = true)
+        if (locked) {
+            Said("This backup is locked. Type the password you chose when you made it.")
             Secret("the backup's password", password) { password = it }
-            if (password.isNotEmpty()) ActionRow("Choose the backup file") { open.launch(arrayOf("*/*")) }
-            ActionRow("Cancel") { ask = Ask.NOTHING; password = "" }
         }
+        if (!locked || password.isNotEmpty()) ActionRow("Restore this backup") {
+            val secret = password.takeIf { locked }
+            password = ""; found = null
+            work("restoring…") {
+                val about = Backup.restore(context, uri, secret)
+                withContext(Dispatchers.Main) { onRestored() }
+                "Restored the backup from ${fmtMoment(about.createdAtUnix)}. If the ring will not connect to " +
+                    "this phone, factory-reset it and pair it again: it gets the same key and keeps its history."
+            }
+        }
+        ActionRow("Cancel") { found = null; password = "" }
+        return
     }
+
+    if (state.on) {
+        val done = state.doneAtMs
+        Text(
+            when {
+                done == null -> "Not saved yet"
+                state.place == Backup.Place.DRIVE -> "Saved in Google Drive"
+                state.place == Backup.Place.THIS_PHONE -> "Saved on this phone only"
+                else -> "Backup is on"
+            },
+            fontFamily = Obs.serif, fontSize = 20.sp,
+            color = if (done != null && state.problem == null && state.place != Backup.Place.THIS_PHONE) Obs.colors.good else Obs.colors.ink,
+        )
+        if (state.place == Backup.Place.THIS_PHONE) {
+            Said("If the phone is lost, so is the backup. Stop it here and start again with Drive.", strong = true)
+        }
+        ObsStat("file", state.fileName ?: "")
+        ObsStat("last saved", done?.let { fmtMoment(it / 1000) } ?: "not yet")
+        ObsStat("password", if (state.locked) "yes" else "none")
+        state.problem?.let { Said("Last time it failed: $it", strong = true) }
+        Said("Saved again by itself after a sync, about once a day.")
+        ActionRow("Back up now") {
+            work("saving…") { Backup.writeNow(context)?.let { "It could not be saved: $it" } }
+        }
+        if (state.locked) ActionRow("Save it without a password from now on") {
+            work("saving…") { Backup.unlock(context); Backup.writeNow(context)?.let { "It could not be saved: $it" } }
+        }
+        ActionRow(if (sure) "Tap again to stop backing up" else "Stop backing up") {
+            if (sure) { Backup.turnOff(context); state = Backup.state(context) }
+            sure = !sure
+        }
+    } else {
+        Said(
+            "Your nights exist only on this phone. Keep a copy in your Google Drive, and the app saves it " +
+                "again by itself about once a day."
+        )
+        Said(
+            "Android opens its file picker. Tap the menu at the top left, choose Drive, pick a folder, and tap Save.",
+            strong = true,
+        )
+        val ready = !lock || (password.length >= Sealed.MIN_PASSWORD && password == again)
+        if (lock) {
+            Said("Write the password down. Without it nobody can open the backup, you included.", strong = true)
+            Secret("password, at least ${Sealed.MIN_PASSWORD} characters", password) { password = it }
+            Secret("the same password again", again) { again = it }
+            if (again.isNotEmpty() && password != again) Said("The two are not the same yet.", strong = true)
+        }
+        if (ready) BigButton("Save to Google Drive", enabled = true) {
+            if (lock) createLocked.launch(Backup.LOCKED_NAME) else create.launch(Backup.FILE_NAME)
+        }
+        ActionRow(if (lock) "No password after all" else "Lock it with a password too (optional)") {
+            lock = !lock; password = ""; again = ""
+        }
+        if (!lock) Said("Without a password, anyone who can get into your Drive can read the file: your nights and the ring's key.")
+    }
+    ActionRow("Restore from a backup") { note = null; open.launch(arrayOf("*/*")) }
 }
 
 @Composable
-private fun CompanionPart() {
+internal fun CompanionPart() {
     val context = LocalContext.current
     if (!Companion.offered(context)) return
     var on by remember { mutableStateOf(Companion.on(context)) }

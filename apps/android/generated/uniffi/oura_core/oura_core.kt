@@ -666,6 +666,9 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 internal interface UniffiCallbackInterfaceBleWriterMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`data`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceHeartbeatListenerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`bpm`: Short,`ibiMs`: Short,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceSyncProgressListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`stage`: RustBuffer.ByValue,`bytesLeft`: Long,`eventsSynced`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
@@ -681,6 +684,22 @@ internal open class UniffiVTableCallbackInterfaceBleWriter(
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceBleWriter) {
         `write` = other.`write`
+        `uniffiFree` = other.`uniffiFree`
+    }
+
+}
+@Structure.FieldOrder("onBeat", "uniffiFree")
+internal open class UniffiVTableCallbackInterfaceHeartbeatListener(
+    @JvmField internal var `onBeat`: UniffiCallbackInterfaceHeartbeatListenerMethod0? = null,
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+) : Structure() {
+    class UniffiByValue(
+        `onBeat`: UniffiCallbackInterfaceHeartbeatListenerMethod0? = null,
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    ): UniffiVTableCallbackInterfaceHeartbeatListener(`onBeat`,`uniffiFree`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceHeartbeatListener) {
+        `onBeat` = other.`onBeat`
         `uniffiFree` = other.`uniffiFree`
     }
 
@@ -801,6 +820,12 @@ internal open class UniffiVTableCallbackInterfaceSyncProgressListener(
 
 
 
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -812,6 +837,7 @@ internal interface UniffiLib : Library {
                 uniffiCheckContractApiVersion(lib)
                 uniffiCheckApiChecksums(lib)
                 uniffiCallbackInterfaceBleWriter.register(lib)
+                uniffiCallbackInterfaceHeartbeatListener.register(lib)
                 uniffiCallbackInterfaceSyncProgressListener.register(lib)
                 }
         }
@@ -832,6 +858,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_oura_core_fn_method_ringsession_factory_reset(`ptr`: Pointer,`keyHex`: RustBuffer.ByValue,`confirmSerial`: RustBuffer.ByValue,
     ): Long
+    fun uniffi_oura_core_fn_method_ringsession_live_heart_rate(`ptr`: Pointer,`keyHex`: RustBuffer.ByValue,`seconds`: Int,`listener`: Long,
+    ): Long
     fun uniffi_oura_core_fn_method_ringsession_pair(`ptr`: Pointer,`existingKeyHex`: RustBuffer.ByValue,
     ): Long
     fun uniffi_oura_core_fn_method_ringsession_push_frame(`ptr`: Pointer,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -839,6 +867,8 @@ internal interface UniffiLib : Library {
     fun uniffi_oura_core_fn_method_ringsession_sync(`ptr`: Pointer,`dbPath`: RustBuffer.ByValue,`keyHex`: RustBuffer.ByValue,`progress`: Long,
     ): Long
     fun uniffi_oura_core_fn_init_callback_vtable_blewriter(`vtable`: UniffiVTableCallbackInterfaceBleWriter,
+    ): Unit
+    fun uniffi_oura_core_fn_init_callback_vtable_heartbeatlistener(`vtable`: UniffiVTableCallbackInterfaceHeartbeatListener,
     ): Unit
     fun uniffi_oura_core_fn_init_callback_vtable_syncprogresslistener(`vtable`: UniffiVTableCallbackInterfaceSyncProgressListener,
     ): Unit
@@ -864,6 +894,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_oura_core_fn_func_rmssd(`ibiMs`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Double
+    fun uniffi_oura_core_fn_func_signals_json(`dbPath`: RustBuffer.ByValue,`fromUnix`: Double,`toUnix`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_oura_core_fn_func_summary_json(`dbPath`: RustBuffer.ByValue,`tzOffset`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun ffi_oura_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1000,11 +1032,15 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_oura_core_checksum_func_rmssd(
     ): Short
+    fun uniffi_oura_core_checksum_func_signals_json(
+    ): Short
     fun uniffi_oura_core_checksum_func_summary_json(
     ): Short
     fun uniffi_oura_core_checksum_method_ringsession_cancel(
     ): Short
     fun uniffi_oura_core_checksum_method_ringsession_factory_reset(
+    ): Short
+    fun uniffi_oura_core_checksum_method_ringsession_live_heart_rate(
     ): Short
     fun uniffi_oura_core_checksum_method_ringsession_pair(
     ): Short
@@ -1015,6 +1051,8 @@ internal interface UniffiLib : Library {
     fun uniffi_oura_core_checksum_constructor_ringsession_new(
     ): Short
     fun uniffi_oura_core_checksum_method_blewriter_write(
+    ): Short
+    fun uniffi_oura_core_checksum_method_heartbeatlistener_on_beat(
     ): Short
     fun uniffi_oura_core_checksum_method_syncprogresslistener_on_progress(
     ): Short
@@ -1068,6 +1106,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_oura_core_checksum_func_rmssd() != 51404.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_oura_core_checksum_func_signals_json() != 36322.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_oura_core_checksum_func_summary_json() != 27782.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1075,6 +1116,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_oura_core_checksum_method_ringsession_factory_reset() != 9780.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_oura_core_checksum_method_ringsession_live_heart_rate() != 16685.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_oura_core_checksum_method_ringsession_pair() != 40653.toShort()) {
@@ -1090,6 +1134,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_oura_core_checksum_method_blewriter_write() != 56807.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_oura_core_checksum_method_heartbeatlistener_on_beat() != 47675.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_oura_core_checksum_method_syncprogresslistener_on_progress() != 32063.toShort()) {
@@ -1609,6 +1656,13 @@ public interface RingSessionInterface {
     suspend fun `factoryReset`(`keyHex`: kotlin.String, `confirmSerial`: kotlin.String): kotlin.String
     
     /**
+     * Measure the pulse now, for up to `seconds`, one call to `listener` per beat. The ring has
+     * to be worn. Ended early by [`cancel`](Self::cancel), which is not a failure. Either way
+     * the ring is put back to measuring by itself, as it did before.
+     */
+    suspend fun `liveHeartRate`(`keyHex`: kotlin.String, `seconds`: kotlin.UInt, `listener`: HeartbeatListener): kotlin.UInt
+    
+    /**
      * Pair with a **factory-reset** ring: install a 16-byte app-auth key over the
      * already-connected link and verify it authenticates. This is the on-device
      * equivalent of the desktop `oura pair`, so a ring can be adopted from the phone
@@ -1777,6 +1831,32 @@ open class RingSession: Disposable, AutoCloseable, RingSessionInterface {
         { future -> UniffiLib.INSTANCE.ffi_oura_core_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        SyncException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Measure the pulse now, for up to `seconds`, one call to `listener` per beat. The ring has
+     * to be worn. Ended early by [`cancel`](Self::cancel), which is not a failure. Either way
+     * the ring is put back to measuring by itself, as it did before.
+     */
+    @Throws(SyncException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `liveHeartRate`(`keyHex`: kotlin.String, `seconds`: kotlin.UInt, `listener`: HeartbeatListener) : kotlin.UInt {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_oura_core_fn_method_ringsession_live_heart_rate(
+                thisPtr,
+                FfiConverterString.lower(`keyHex`),FfiConverterUInt.lower(`seconds`),FfiConverterTypeHeartbeatListener.lower(`listener`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_oura_core_rust_future_poll_u32(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_oura_core_rust_future_complete_u32(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_oura_core_rust_future_free_u32(future) },
+        // lift function
+        { FfiConverterUInt.lift(it) },
         // Error FFI converter
         SyncException.ErrorHandler,
     )
@@ -2236,6 +2316,63 @@ public object FfiConverterTypeBleWriter: FfiConverterCallbackInterface<BleWriter
 
 
 /**
+ * Receives each heartbeat of [`RingSession::live_heart_rate`] as the ring reports it.
+ */
+public interface HeartbeatListener {
+    
+    fun `onBeat`(`bpm`: kotlin.UShort, `ibiMs`: kotlin.UShort)
+    
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceHeartbeatListener {
+    internal object `onBeat`: UniffiCallbackInterfaceHeartbeatListenerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`bpm`: Short,`ibiMs`: Short,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeHeartbeatListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onBeat`(
+                    FfiConverterUShort.lift(`bpm`),
+                    FfiConverterUShort.lift(`ibiMs`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeHeartbeatListener.handleMap.remove(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceHeartbeatListener.UniffiByValue(
+        `onBeat`,
+        uniffiFree,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_oura_core_fn_init_callback_vtable_heartbeatlistener(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypeHeartbeatListener: FfiConverterCallbackInterface<HeartbeatListener>()
+
+
+
+
+
+/**
  * Swift implements this to receive sync progress. `stage` is a short machine
  * tag ("auth" / "setup" / "sync"); during "sync", `bytes_left` is the ring's
  * own count of event bytes still to transfer (0 = unknown/finished) and
@@ -2584,6 +2721,20 @@ public object FfiConverterSequenceTypeClockChange: FfiConverterRustBuffer<List<C
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_oura_core_fn_func_rmssd(
         FfiConverterSequenceUShort.lower(`ibiMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Every single measurement between two moments, for a chart that zooms to an hour:
+         * `{hr, hrv, temp, spo2}` as `[unix, value]` pairs, and `newest` with when each was last
+         * measured. See `oura_summary::signals`. Returns the JSON string, or `{ "error": "…" }`.
+         */ fun `signalsJson`(`dbPath`: kotlin.String, `fromUnix`: kotlin.Double, `toUnix`: kotlin.Double): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_oura_core_fn_func_signals_json(
+        FfiConverterString.lower(`dbPath`),FfiConverterDouble.lower(`fromUnix`),FfiConverterDouble.lower(`toUnix`),_status)
 }
     )
     }

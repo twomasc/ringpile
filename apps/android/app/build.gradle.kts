@@ -19,10 +19,10 @@ val ndkShim = file("../.ndk-shim")
 
 // The key every version is signed with. Android takes an update only from the same key: signed
 // with another, the app has to be uninstalled first, and its data goes with it. Outside the repo;
-// without it a release build comes out unsigned.
+// named by openOuraSigning in ~/.gradle/gradle.properties. Without it a release build comes out unsigned.
 val signing = Properties().apply {
-    file("${System.getProperty("user.home")}/.android/open-oura-android-signing.properties")
-        .takeIf { it.exists() }?.inputStream()?.use(::load)
+    providers.gradleProperty("openOuraSigning").orNull?.let(::file)
+        ?.takeIf { it.exists() }?.inputStream()?.use(::load)
 }
 
 fun commits(): Int = providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }
@@ -43,7 +43,7 @@ android {
         minSdk = 28
         targetSdk = 36
         versionCode = commits()
-        versionName = "0.2.0"
+        versionName = "0.3.0"
         ndk {
             // 64-bit only, matching the iOS arm64-only slice policy.
             abiFilters += listOf("arm64-v8a", "x86_64")

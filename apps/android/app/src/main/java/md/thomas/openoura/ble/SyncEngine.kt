@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import md.thomas.openoura.data.Sample
 import md.thomas.openoura.diag.Diagnostics.log
 import md.thomas.openoura.store.DB
 import md.thomas.openoura.store.Prefs
@@ -18,6 +19,7 @@ import md.thomas.openoura.store.RingKeyStore
 import md.thomas.openoura.store.isValidRingKey
 import md.thomas.openoura.store.secretFingerprint
 import uniffi.oura_core.BleWriter
+import uniffi.oura_core.HeartbeatListener
 import uniffi.oura_core.RingSession
 import uniffi.oura_core.SyncProgressListener
 import uniffi.oura_core.SyncReport
@@ -43,6 +45,19 @@ class SyncEngine(private val context: Context) {
     private var lastProgressAtMs: Long? = null
     private var smoothedBytesPerSecond: Double? = null
     private var markedIncompleteThisRun = false
+    private var meter = DrainMeter()
+
+    /** What stopped the last attempt; null while none has failed. Read by [RingSyncWorker]. */
+    @Volatile var trouble: Trouble? = null
+        private set
+
+    /** The link to the ring is up. */
+    @Volatile var linked = false
+        private set
+
+    /** How far the history has come, once it has begun. */
+    @Volatile var drain: Drain? = null
+        private set
 
     companion object {
         /**
@@ -201,6 +216,7 @@ class SyncEngine(private val context: Context) {
         lastProgressAtMs = null
         smoothedBytesPerSecond = null
         markedIncompleteThisRun = false
+        trouble = null
 
         val key = RingKeyStore.load(context)?.trim()
         if (key == null) {
@@ -216,6 +232,7 @@ class SyncEngine(private val context: Context) {
             return@coroutineScope null
         }
         if (BlePermissions.missing(context).isNotEmpty()) {
+            trouble = Trouble.NO_PERMISSION
             onStatus("Bluetooth permission is required — grant it and try again")
             return@coroutineScope null
         }
@@ -237,6 +254,9 @@ class SyncEngine(private val context: Context) {
                     delay(wait)
                 }
 
+                linked = false
+                drain = null
+                meter = DrainMeter()
                 onStatus(if (attempt == 1) "connecting to ring…" else "reconnecting to ring…")
                 log("sync", "connecting — scanning for the Oura service (name filter 'Oura')…")
 
@@ -251,12 +271,15 @@ class SyncEngine(private val context: Context) {
                     // The ring advertises reliably only ON its charger (low-power adv when
                     // worn), and it has a single BLE link — a phone running the official app
                     // holds it, leaving nothing to discover.
+                    val unowned = e is BleError.Gatt && t.rememberedRing() == null
+                    val forgotten = e is BleError.Gatt && e.strangers
+                    trouble = if (unowned || forgotten) Trouble.STRANGER else Trouble.OUT_OF_REACH
                     onStatus(
-                        if (e is BleError.Gatt && t.rememberedRing() == null) {
+                        if (unowned) {
                             "the ring hung up (${e.message}): it has an owner, and this phone is not in " +
                                 "Android's Bluetooth settings as one of its own. Reset the ring and pair " +
                                 "it here; it gets the key you already have"
-                        } else if (e is BleError.Gatt && e.strangers) {
+                        } else if (forgotten) {
                             "the ring no longer knows this phone. If it has been reset, forget it in " +
                                 "Android's Bluetooth settings and pair it here again"
                         } else {
@@ -276,6 +299,7 @@ class SyncEngine(private val context: Context) {
                     t.notifications().consumeEach { session.pushFrame(it) }
                 }
 
+                linked = true
                 onStatus("syncing…")
                 log("sync", "starting FFI sync() — authenticate, app stream, then event drain")
                 try {
@@ -286,6 +310,7 @@ class SyncEngine(private val context: Context) {
                             progress = ProgressBridge(onStatus),
                         )
                     }
+                    trouble = null
                     RingKeyStore.save(context, key)
                     val completedAt = System.currentTimeMillis()
                     Prefs.of(context).edit()
@@ -313,8 +338,10 @@ class SyncEngine(private val context: Context) {
                         // here means something else holds it — in practice the official Oura
                         // app. Saying "bad key" in that case sends people off to re-extract a
                         // key that was already correct.
+                        val knownKey = keyHasWorkedBefore(key)
+                        trouble = if (knownKey) Trouble.OTHER_APP else Trouble.WRONG_KEY
                         onStatus(
-                            if (keyHasWorkedBefore(key)) {
+                            if (knownKey) {
                                 "the ring rejected authentication, but this key has worked before " +
                                     "— another app is holding the ring's session. Force-stop the " +
                                     "official Oura app and try again"
@@ -328,6 +355,7 @@ class SyncEngine(private val context: Context) {
                         clearIncompleteSync()
                         return@coroutineScope null
                     }
+                    trouble = Trouble.INTERRUPTED
                     onStatus("sync interrupted: $message")
                 } finally {
                     session.close()
@@ -365,21 +393,22 @@ class SyncEngine(private val context: Context) {
      *
      * Shares the process-wide [runLock] with sync: the ring has a single BLE link, so a
      * pair and a sync must never overlap. Returns null if a sync is already running.
+     * [onAsking] is true for as long as Android's own pairing question is out.
      */
-    suspend fun pair(onStatus: (String) -> Unit): String? {
+    suspend fun pair(onStatus: (String) -> Unit, onAsking: (Boolean) -> Unit = {}): String? {
         if (!runLock.tryLock()) {
             log("pair", "skipped — a sync is already in progress")
             onStatus("a sync is running — wait for it to finish, then pair")
             return null
         }
         try {
-            return pairLocked(onStatus)
+            return pairLocked(onStatus, onAsking)
         } finally {
             runLock.unlock()
         }
     }
 
-    private suspend fun pairLocked(onStatus: (String) -> Unit): String? {
+    private suspend fun pairLocked(onStatus: (String) -> Unit, onAsking: (Boolean) -> Unit): String? {
         if (BlePermissions.missing(context).isNotEmpty()) {
             onStatus("Bluetooth permission is required — grant it and try again")
             return null
@@ -416,7 +445,9 @@ class SyncEngine(private val context: Context) {
             }
             if (!connected) return null
             onStatus("connected — say yes if Android asks to pair…")
-            if (!t.bond()) {
+            onAsking(true)
+            val bonded = try { t.bond() } finally { onAsking(false) }
+            if (!bonded) {
                 onStatus(
                     "Android could not pair with the ring, so no key was given to it and nothing " +
                         "has changed. Keep it on its charger next to the phone and try again"
@@ -466,6 +497,73 @@ class SyncEngine(private val context: Context) {
         )
     }
 
+    @Volatile private var live: RingSession? = null
+
+    /** End [pulse] early. The ring goes back to measuring by itself. */
+    fun stopPulse() {
+        live?.cancel("stopped")
+    }
+
+    /**
+     * Measure the pulse now, for a minute or until [stopPulse]. [onChange] gets every step and
+     * every beat. Holds the ring's one link while it lasts, so no sync runs beside it.
+     */
+    suspend fun pulse(onChange: (LivePulse) -> Unit) {
+        fun failed(why: String) = onChange(LivePulse(LivePulse.Phase.FAILED, problem = why))
+        val key = RingKeyStore.load(context)?.trim()?.takeIf(::isValidRingKey)
+            ?: return failed("Connect the ring first.")
+        if (BlePermissions.missing(context).isNotEmpty()) return failed("The app may not use Bluetooth. Open Sync to allow it.")
+        if (!runLock.tryLock()) return failed("The ring is busy syncing. Try again when it is done.")
+        WakeLockOwner.acquire(context, "ring-pulse")
+        val t = BleTransport(context, nameContains = "Oura")
+        try {
+            onChange(LivePulse(LivePulse.Phase.REACHING))
+            try {
+                t.connect()
+            } catch (e: Throwable) {
+                log("pulse", "BLE connect FAILED: $e")
+                return failed("The ring did not answer. Hold the phone close to it and try again.")
+            }
+            coroutineScope {
+                val writer = RingWriter(t, this)
+                val session = RingSession(writer)
+                live = session
+                val pump = launch(Dispatchers.IO) { t.notifications().consumeEach { session.pushFrame(it) } }
+                try {
+                    var now = LivePulse(LivePulse.Phase.WAITING)
+                    onChange(now)
+                    val beats = withContext(Dispatchers.IO) {
+                        session.liveHeartRate(key, LivePulse.SECONDS.toUInt(), object : HeartbeatListener {
+                            override fun onBeat(bpm: UShort, ibiMs: UShort) {
+                                now = LivePulse(
+                                    LivePulse.Phase.MEASURING,
+                                    now.beats + Sample(System.currentTimeMillis() / 1000.0, bpm.toDouble()),
+                                )
+                                onChange(now)
+                            }
+                        })
+                    }
+                    writer.flush() // the last word to the ring: measure by yourself again
+                    log("pulse", "done — $beats beats")
+                    if (beats == 0u) failed("No heartbeat came through. Is the ring on your finger?")
+                    else onChange(now.copy(phase = LivePulse.Phase.DONE))
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    log("pulse", "FAILED: ${said(e)}")
+                    failed("The connection to the ring was lost. Try again.")
+                } finally {
+                    live = null
+                    pump.cancelAndJoin()
+                    session.close()
+                }
+            }
+        } finally {
+            WakeLockOwner.release("ring-pulse")
+            t.shutdown()
+            runLock.unlock()
+        }
+    }
+
     /** Bridges Rust sync-progress callbacks (arriving on a tokio thread) to [onStatus]. */
     private inner class ProgressBridge(private val onStatus: (String) -> Unit) : SyncProgressListener {
         override fun onProgress(stage: String, bytesLeft: ULong, eventsSynced: UInt) {
@@ -495,6 +593,7 @@ class SyncEngine(private val context: Context) {
 
     private fun drainStatus(bytesLeft: ULong, events: UInt): String {
         if (bytesLeft == 0uL) {
+            drain = meter.at(bytesLeft, events.toLong(), null)
             return if (events > 0u) "syncing… $events events · finishing up" else "syncing…"
         }
         val now = System.currentTimeMillis()
@@ -512,9 +611,9 @@ class SyncEngine(private val context: Context) {
         }
         lastProgressBytes = bytesLeft
         lastProgressAtMs = now
-        val eta = smoothedBytesPerSecond
-            ?.takeIf { it > 0 }
-            ?.let { fmtDuration(bytesLeft.toDouble() / it) }
+        val seconds = smoothedBytesPerSecond?.takeIf { it > 0 }?.let { bytesLeft.toDouble() / it }
+        val eta = seconds?.let(::fmtDuration)
+        drain = meter.at(bytesLeft, events.toLong(), seconds?.roundToInt())
         return "syncing… ~${fmtBytes(bytesLeft)} left · $events events" +
             (eta?.let { " · about $it" } ?: "")
     }
@@ -533,6 +632,11 @@ internal class RingWriter(
 ) : BleWriter {
     private val lock = Any()
     private var tail: Job = Job().apply { complete() }
+
+    /** Until everything handed over so far has gone out, or [ms] have passed. */
+    suspend fun flush(ms: Long = 2_000) {
+        kotlinx.coroutines.withTimeoutOrNull(ms) { synchronized(lock) { tail }.join() }
+    }
 
     override fun write(data: ByteArray) {
         synchronized(lock) {

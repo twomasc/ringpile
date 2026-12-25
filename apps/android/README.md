@@ -1,4 +1,4 @@
-# open_oura — Android client
+# Ringpile: the Android client
 
 The third client on the shared Rust core. See [`GOAL.md`](GOAL.md) for the product goal
 and [`../../docs/clients.md`](../../docs/clients.md) for the feature ↔ feature map that
@@ -135,7 +135,10 @@ A build of the `lite` flavor for daily use, without the torch models: `dk.rph.op
   link at any point is mended by trying again (`ble/SyncEngine.kt`).
 - **Background sync**: `ble/RingWatch.kt` waits for the ring with the app closed and the screen off;
   `ble/Companion.kt` is what lets that sync run to its end; every three hours as a fallback.
-- **Backup** to one password-sealed file anywhere Android's file picker reaches (`backup/`).
+- **Live pulse** (`ble/LivePulse.kt`, `ui/PulseCard.kt`) and **a timeline that zooms to an hour** (`data/Timeline.kt`, `ui/DayTimeline.kt`).
+- **Trends** (`data/Trends.kt`, `ui/TrendScreen.kt`): a nightly number week against week, month against month,
+  a year ago, by month and by weekday, on a real calendar where a missing night is a gap.
+- **Backup** to one file, sealed with a password if wanted, anywhere Android's file picker reaches (`backup/`).
 - **Health Connect** is hidden: the permissions it needs were never asked for.
 
 ```bash
@@ -143,5 +146,5 @@ A build of the `lite` flavor for daily use, without the torch models: `dk.rph.op
 ./gradlew :app:testLiteDebugUnitTest :app:assembleLiteRelease
 ```
 
-The release is signed with the key named in `~/.android/open-oura-android-signing.properties`. Every
-version has to be: Android takes an update from no other. `fake-ring/` tests Bluetooth on the emulator.
+A release is signed with the key that `openOuraSigning` in `~/.gradle/gradle.properties` points to (a properties
+file). Every version has to be signed with the same one: Android takes an update from no other. `fake-ring/` tests Bluetooth on the emulator.

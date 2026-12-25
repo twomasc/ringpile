@@ -219,7 +219,7 @@ object HealthExport {
                 client.deleteRecords(DistanceRecord::class, everything)
                 client.deleteRecords(ExerciseSessionRecord::class, everything)
                 Prefs.of(context).edit().remove(Prefs.HEALTH_EXPORT_FP).apply()
-                "Removed Open Oura records from Health Connect."
+                "Removed Ringpile records from Health Connect."
             } catch (e: Throwable) {
                 "Couldn't remove records: ${e.message}"
             }

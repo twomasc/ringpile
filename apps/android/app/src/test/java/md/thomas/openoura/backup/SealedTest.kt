@@ -4,11 +4,28 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import kotlin.random.Random
 
 class SealedTest {
+
+    @Test
+    fun `a backup says itself whether it needs a password`() {
+        assertTrue(Sealed.isSealed("OPENOURA1 and more".byteInputStream()))
+        assertFalse(Sealed.isSealed("PK\u0003\u0004 a zip".byteInputStream()))
+        assertThrows(Sealed.NotABackup::class.java) { Sealed.isSealed("a holiday photo".byteInputStream()) }
+        assertThrows(Sealed.NotABackup::class.java) { Sealed.isSealed("".byteInputStream()) }
+    }
+
+    @Test
+    fun `Drive is told from the phone's own storage`() {
+        assertEquals(Backup.Place.DRIVE, Backup.placeOf("com.google.android.apps.docs.storage"))
+        assertEquals(Backup.Place.THIS_PHONE, Backup.placeOf("com.android.providers.downloads.documents"))
+        assertEquals(Backup.Place.THIS_PHONE, Backup.placeOf("com.android.externalstorage.documents"))
+        assertEquals(Backup.Place.ELSEWHERE, Backup.placeOf("com.microsoft.skydrive.content.StorageAccessProvider"))
+    }
     private val key = Sealed.key("correct horse", rounds = 1000)
 
     private fun seal(plain: ByteArray, with: Sealed.Key = key): ByteArray =

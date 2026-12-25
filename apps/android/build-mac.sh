@@ -11,7 +11,7 @@ T=aarch64-linux-android
 export CC_aarch64_linux_android="$BIN/$T"28-clang AR_aarch64_linux_android="$BIN/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/$T"28-clang
 # 16 KB pages: what Android 15 and later may run with.
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 --remap-path-prefix=$HOME=/build"
 cd "$REPO"
 cargo build -q -p oura-core --lib --release --target "$T"
 mkdir -p "$HERE/app/src/main/jniLibs/arm64-v8a"

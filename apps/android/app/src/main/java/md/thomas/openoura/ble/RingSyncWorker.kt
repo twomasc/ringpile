@@ -49,11 +49,12 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // — so it can't call the suspending setProgress directly. Funnel status lines through
         // a conflated channel and drain them on this worker coroutine, updating WorkManager
         // progress (which the UI observes) and the ongoing notification in step.
+        val engine = SyncEngine(applicationContext)
         val statuses = Channel<String>(Channel.CONFLATED)
         val publisher = launch {
             for (status in statuses) {
                 lastStatus = status
-                runCatching { setProgress(workDataOf(KEY_STATUS to status)) }
+                runCatching { setProgress(progressData(status, engine)) }
                 runCatching {
                     val nm = applicationContext.getSystemService(NotificationManager::class.java)
                     nm?.notify(SyncNotifications.ID, SyncNotifications.build(applicationContext, status))
@@ -62,7 +63,6 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
         val onStatus: (String) -> Unit = { statuses.trySend(it) }
 
-        val engine = SyncEngine(applicationContext)
         val report = when (source) {
             SOURCE_MANUAL -> engine.run(
                 maxAttempts = SyncEngine.MANUAL_MAX_ATTEMPTS,
@@ -95,7 +95,25 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // Return success either way: the engine already ran its own in-run retries, and a
         // periodic worker reschedules itself regardless. Reporting `retry`
         // here would only add a second, redundant backoff on top of the engine's.
-        Result.success(report?.let(::successData) ?: workDataOf(KEY_STATUS to lastStatus))
+        Result.success(
+            report?.let(::successData) ?: workDataOf(
+                KEY_STATUS to lastStatus,
+                KEY_TROUBLE to engine.trouble?.name,
+                KEY_AT to System.currentTimeMillis(),
+            )
+        )
+    }
+
+    private fun progressData(status: String, engine: SyncEngine): Data {
+        val drain = engine.drain
+        return workDataOf(
+            KEY_STATUS to status,
+            KEY_LINKED to engine.linked,
+            KEY_DRAINING to (drain != null),
+            KEY_FRACTION to (drain?.fraction ?: -1f),
+            KEY_EVENTS to (drain?.events ?: 0L),
+            KEY_SECONDS_LEFT to (drain?.secondsLeft ?: -1),
+        )
     }
 
     private fun successData(report: SyncReport): Data = workDataOf(
@@ -105,6 +123,7 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         KEY_EVENTS to report.eventsSynced.toLong(),
         KEY_INSERTED to report.inserted.toLong(),
         KEY_CURSOR to report.nextCursor.toLong(),
+        KEY_AT to System.currentTimeMillis(),
     )
 
     companion object {
@@ -120,6 +139,12 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         const val KEY_EVENTS = "events"
         const val KEY_INSERTED = "inserted"
         const val KEY_CURSOR = "cursor"
+        const val KEY_AT = "at"
+        const val KEY_TROUBLE = "trouble"
+        const val KEY_LINKED = "linked"
+        const val KEY_DRAINING = "draining"
+        const val KEY_FRACTION = "fraction"
+        const val KEY_SECONDS_LEFT = "seconds-left"
     }
 }
 

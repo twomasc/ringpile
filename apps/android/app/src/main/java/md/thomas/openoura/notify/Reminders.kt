@@ -117,7 +117,7 @@ object Reminders {
         val mark = "backup ${doneMs ?: 0}"
         if (!on || problem == null || told == mark) return null
         if (doneMs != null && nowMs - doneMs < 3 * DAY_MS) return null
-        return Nudge(Reminder.NO_SYNC, "The backup is not being saved", "Open Settings in Open Oura to see why.", mark)
+        return Nudge(Reminder.NO_SYNC, "The backup is not being saved", "Open Settings in Ringpile to see why.", mark)
     }
 
     private fun show(context: Context, nudge: Nudge): Boolean {

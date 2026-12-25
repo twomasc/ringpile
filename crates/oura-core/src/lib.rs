@@ -87,6 +87,17 @@ pub fn hourly_hr_json(db_path: String, tz_offset: i64, days: u32) -> String {
     }
 }
 
+/// Every single measurement between two moments, for a chart that zooms to an hour:
+/// `{hr, hrv, temp, spo2}` as `[unix, value]` pairs, and `newest` with when each was last
+/// measured. See `oura_summary::signals`. Returns the JSON string, or `{ "error": "…" }`.
+#[uniffi::export]
+pub fn signals_json(db_path: String, from_unix: f64, to_unix: f64) -> String {
+    match oura_summary::signals::signals(std::path::Path::new(&db_path), from_unix, to_unix) {
+        Ok(v) => v.to_string(),
+        Err(e) => json!({ "error": e.to_string() }).to_string(),
+    }
+}
+
 /// Write a clean single-file copy of the database to `dest_path` — the export half of
 /// backup/restore.
 ///
@@ -317,6 +328,12 @@ pub trait BleWriter: Send + Sync {
 #[uniffi::export(callback_interface)]
 pub trait SyncProgressListener: Send + Sync {
     fn on_progress(&self, stage: String, bytes_left: u64, events_synced: u32);
+}
+
+/// Receives each heartbeat of [`RingSession::live_heart_rate`] as the ring reports it.
+#[uniffi::export(callback_interface)]
+pub trait HeartbeatListener: Send + Sync {
+    fn on_beat(&self, bpm: u16, ibi_ms: u16);
 }
 
 #[derive(uniffi::Record)]
@@ -586,6 +603,59 @@ impl RingSession {
                 reason: stop.borrow().clone().unwrap_or_else(|| "cancelled".into()) }),
             result = self.sync_inner(db_path, key_hex, progress) => result,
         }
+    }
+
+    /// Measure the pulse now, for up to `seconds`, one call to `listener` per beat. The ring has
+    /// to be worn. Ended early by [`cancel`](Self::cancel), which is not a failure. Either way
+    /// the ring is put back to measuring by itself, as it did before.
+    pub async fn live_heart_rate(
+        &self,
+        key_hex: String,
+        seconds: u32,
+        listener: Box<dyn HeartbeatListener>,
+    ) -> Result<u32, SyncError> {
+        let fail = |e: String| SyncError::Failed(e);
+        let key =
+            parse_key(&key_hex).ok_or_else(|| fail("auth key must be 32 hex chars".into()))?;
+        let mut stop = self.stop.subscribe();
+        if stop.borrow().is_some() {
+            return Ok(0);
+        }
+        let client = OuraClient::new(FfiTransport {
+            tx: self.tx.clone(),
+            writer: self.writer.clone(),
+        });
+        let beats = AtomicU32::new(0);
+        let measure = async {
+            client
+                .authenticate(&key)
+                .await
+                .map_err(|e| fail(e.to_string()))?;
+            client
+                .live_heart_rate(std::time::Duration::from_secs(seconds.into()), false, |s| {
+                    beats.fetch_add(1, Ordering::Relaxed);
+                    listener.on_beat(s.bpm, s.ibi_ms);
+                })
+                .await
+                .map_err(|e| fail(e.to_string()))
+        };
+        tokio::select! {
+            biased;
+            _ = stop.changed() => {
+                // Dropped half way, so the library's own tidying up never ran.
+                use oura_protocol::protocol::{self, feature, feature_mode, subscription_mode};
+                self.writer.write(protocol::req_set_feature_mode(
+                    feature::DAYTIME_HR,
+                    feature_mode::AUTOMATIC,
+                ).to_vec());
+                self.writer.write(protocol::req_set_feature_subscription(
+                    feature::DAYTIME_HR,
+                    subscription_mode::OFF,
+                ).to_vec());
+            }
+            done = measure => done?,
+        }
+        Ok(beats.into_inner())
     }
 
     /// Pair with a **factory-reset** ring: install a 16-byte app-auth key over the
@@ -975,6 +1045,7 @@ mod tests {
         /// Take the next key but let the answer get lost, as when the link drops right there.
         drop_next_answer: std::sync::atomic::AtomicBool,
         session: std::sync::Mutex<std::sync::Weak<RingSession>>,
+        sent: std::sync::Mutex<Vec<Vec<u8>>>,
     }
 
     impl FakeRing {
@@ -983,6 +1054,7 @@ mod tests {
                 key: std::sync::Mutex::new(key),
                 drop_next_answer: false.into(),
                 session: Default::default(),
+                sent: Default::default(),
             })
         }
 
@@ -1012,6 +1084,10 @@ mod tests {
                     });
                     Some(vec![0x2f, 0x02, 0x2e, if right { 0x00 } else { 0x01 }])
                 }
+                // a beat 733 ms after the last, sent once the stream is asked for
+                [0x2f, 0x03, 0x26, 0x02, 0x02] => {
+                    Some(vec![0x2f, 0x0f, 0x28, 0x02, 0x01, 0x02, 0, 0, 0xdd, 0x12, 0, 0, 0, 0, 0x42, 0x0c, 0x7f])
+                }
                 _ => None,
             }
         }
@@ -1020,6 +1096,7 @@ mod tests {
     struct RingLink(Arc<FakeRing>);
     impl BleWriter for RingLink {
         fn write(&self, data: Vec<u8>) {
+            self.0.sent.lock().unwrap().push(data.clone());
             let session = self.0.session.lock().unwrap().upgrade();
             if let (Some(session), Some(reply)) = (session, self.0.answer(&data)) {
                 session.push_frame(reply);
@@ -1035,6 +1112,32 @@ mod tests {
         let report = ring.connect().pair(Some(MINE.into())).await.unwrap();
         assert_eq!((report.serial.as_str(), report.key_hex.as_str()), ("RING42", MINE));
         assert_eq!(*ring.key.lock().unwrap(), parse_key(MINE));
+    }
+
+    struct Beats(Arc<std::sync::Mutex<Vec<u16>>>);
+    impl HeartbeatListener for Beats {
+        fn on_beat(&self, bpm: u16, _: u16) {
+            self.0.lock().unwrap().push(bpm);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_pulse_streams_live_until_it_is_stopped() {
+        let ring = FakeRing::with_key(parse_key(MINE));
+        let session = ring.connect();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (beats, _) = tokio::join!(
+            session.live_heart_rate(MINE.into(), 60, Box::new(Beats(seen.clone()))),
+            async {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                session.cancel("enough".into());
+            }
+        );
+        assert!(beats.unwrap() > 0);
+        assert_eq!(seen.lock().unwrap()[0], 81);
+        let sent = ring.sent.lock().unwrap();
+        assert_eq!(sent[sent.len() - 2], [0x2f, 0x03, 0x22, 0x02, 0x01], "measuring by itself again");
+        assert_eq!(sent[sent.len() - 1], [0x2f, 0x03, 0x26, 0x02, 0x00], "and no longer streaming");
     }
 
     #[tokio::test(start_paused = true)]

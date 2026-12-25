@@ -1,4 +1,87 @@
-# Open Health
+# Ringpile
+
+**Your Oura Ring on Android, without an account or a subscription.**
+
+Your ring, your phone, and nobody in between. The app pairs with the ring, syncs over
+Bluetooth, and keeps everything on the phone. No account, no subscription, no server, and no
+internet permission.
+
+<p align="center">
+  <img src="docs/screenshots/android/home.png" width="24%" alt="The front page: pulse now, last night and activity" />
+  <img src="docs/screenshots/android/day.png" width="24%" alt="A day of pulse on a timeline that zooms to an hour" />
+  <img src="docs/screenshots/android/hrv.png" width="24%" alt="Nightly HRV over 90 days, with the weekly average" />
+  <img src="docs/screenshots/android/ring.png" width="24%" alt="The ring's page: battery, last sync and one button" />
+</p>
+
+<p align="center"><sub>Android · made-up demo data, nobody's real nights</sub></p>
+
+This is a fork of [Open Health](https://github.com/Th0rgal/open_health) by Thomas Marchand, who did
+the hard part: the ring's Bluetooth protocol, the decoders, the algorithms, the iOS app, the web
+dashboard and the first Android app. The original README is further down. This fork works on the
+Android app only.
+
+## Written by AI, and you should know it
+
+**Nearly all the code this fork adds was written by an AI**, Anthropic's Claude, in Claude Code. So were
+its tests, and this README. A person decides what gets built, uses the app with their own ring, and
+says what is wrong with it. They have not read every line.
+
+What that means for you:
+
+- **It is young and little tested.** One person, one Ring 4, one phone. Before that ring it had only met a
+  pretend one ([fake-ring](apps/android/fake-ring/README.md)).
+- **Pairing takes a factory reset of the ring.** That erases what is still only on the ring, and the
+  official app stops working with it until you reset it again.
+- **It is not a medical device.** Sleep stages are an estimate from pulse, HRV and movement. Do not
+  make decisions about your health from it.
+- **Read the code before you trust it**, as you should with any app that holds your health data.
+
+## What this fork adds
+
+- **Pairing that can fail and be tried again.** The ring is bonded in Android before it gets its key, and the
+  key is on the phone before the ring sees it.
+- **Sync by itself**, with the app closed and the screen off, when the ring comes near.
+- **Your pulse now.** One button, and the ring sends every heartbeat live for a minute.
+- **A day, down to the last hour.** Pulse, HRV, skin temperature and blood oxygen on a timeline you can drag and pinch.
+- **HRV over time.** The average of the whole night, every night: the weekly line, your usual range, this week
+  against the last, 30 days against the 30 before and against a year ago, by month and by weekday.
+- **Backup to one file** in Google Drive or wherever you keep files, with a password if you want one.
+- **Every night on its own clock**, so a trip across time zones does not move old nights.
+- **A quiet morning message** and a low-battery warning, if you turn them on.
+
+## Get it
+
+The newest version is an APK under [Releases](https://github.com/twomasc/ringpile/releases/latest), for phones with
+Android 9 or newer and a 64-bit ARM processor (nearly all of them). Android asks you to allow installing from your browser, since it does not
+come from a store. New versions come when there is something worth having, not on every change.
+
+Sleep stages come from the ring where it reports them; otherwise they are estimated, and marked so.
+
+## Build it yourself
+
+You need a Mac with the Android SDK and NDK, JDK 21 and Rust:
+
+```sh
+cd apps/android
+./build-mac.sh                      # the Rust core
+./gradlew :app:assembleLiteDebug    # the app
+```
+
+More in [apps/android](apps/android/README.md).
+
+## Who is behind it
+
+[r-p-h.app](https://r-p-h.app), a one-person software company. If you like software your AI assistant can
+work in too, try our MCP-first tools: [Taskpile](https://taskpile.app) for tasks,
+[Jotpile](https://jotpile.app) for notes and [Encore Lingo](https://encorelingo.com) for learning to speak a
+language.
+
+Not affiliated with, or endorsed by, Ōura Health. "Oura" is their trademark, used here only to say which
+ring the app works with. MIT licensed, like the original. See [LICENSE](LICENSE).
+
+---
+
+# The original README: Open Health
 
 Your health data, on your own devices.
 

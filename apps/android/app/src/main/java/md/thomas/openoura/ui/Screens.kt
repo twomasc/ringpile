@@ -113,78 +113,6 @@ fun AllDaysScreen(s: Summary, onOpenDay: (String) -> Unit, onBack: () -> Unit) {
     }
 }
 
-enum class VitalPeriod(val label: String, val days: Int?) {
-    D7("7d", 7), D14("14d", 14), D30("30d", 30), D90("90d", 90), ALL("all", null)
-}
-
-@Composable
-fun VitalTrendScreen(s: Summary, kind: VitalKind, onBack: () -> Unit) {
-    val colors = Obs.colors
-    var period by remember { mutableStateOf(VitalPeriod.D30) }
-    val all = remember(s, kind) { kind.series(s) }
-
-    // Inclusive window ending on the latest SAMPLE, not wall-clock today — so a ring that
-    // last synced weeks ago still has a 7d/30d chart to look at.
-    val points = remember(all, period) {
-        val end = all.lastOrNull()?.date ?: return@remember emptyList<DatedVital>()
-        val days = period.days ?: return@remember all
-        val start = try {
-            LocalDate.parse(end).minusDays((days - 1).toLong()).toString()
-        } catch (_: Exception) {
-            return@remember all
-        }
-        all.filter { it.date in start..end }
-    }
-
-    Sheet(kind.title, onBack) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            Text(kind.caption, fontFamily = Obs.prose, fontSize = 14.sp, color = colors.ink2)
-            Segmented(
-                options = VitalPeriod.entries.map { it.label },
-                selectedIndex = VitalPeriod.entries.indexOf(period),
-                onSelect = { period = VitalPeriod.entries[it] },
-            )
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    fmt(points.lastOrNull()?.value, kind.decimals),
-                    fontFamily = Obs.mono,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.ink,
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(kind.unit, fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2)
-            }
-            if (points.size > 1) {
-                Sparkline(
-                    series = points.map { it.value },
-                    accent = colors.chart,
-                    baseline = kind.baseline(s),
-                    trace = colors.rule,
-                    modifier = Modifier.height(160.dp),
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(points.first().date, fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
-                    Text(points.last().date, fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
-                }
-                val values = points.map { it.value }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ObsStat("average", fmt(values.average(), kind.decimals))
-                    ObsStat("low", fmt(values.min(), kind.decimals))
-                    ObsStat("high", fmt(values.max(), kind.decimals))
-                    ObsStat("nights", "${values.size}")
-                }
-            } else {
-                EmptyNote("Not enough nights in this window yet.")
-            }
-        }
-    }
-}
-
 @Composable
 fun SleepDebtScreen(debt: SleepDebtSummary, onBack: () -> Unit) {
     val colors = Obs.colors
@@ -344,7 +272,7 @@ fun ProfileScreen(
                     onSelect = { onHealthExportChange(it == 1) },
                 )
             }
-            ActionRow("Remove Open Oura records from Health Connect", onRemoveHealthSamples)
+            ActionRow("Remove Ringpile records from Health Connect", onRemoveHealthSamples)
             healthNote?.let {
                 Text(it, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
             }

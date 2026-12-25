@@ -146,6 +146,15 @@ which is why Oura's own app has no per-night HRV trend either.
   export of workouts (add/remove as detections change), sleep stages, heart rate, HRV,
   resting HR, steps, calories, and distance.
 
+### Android only, for now (the Ringpile fork)
+
+The fork changes the Android app and the shared core, not the other two clients. Not on web or iOS:
+
+- **Live pulse** (`RingSession.live_heart_rate` in `oura-core`, `ui/PulseCard.kt`).
+- **A timeline of single measurements that zooms to an hour** (`oura_summary::signals`, exported as `signals_json`; `ui/DayTimeline.kt`).
+- **Comparisons of a nightly number over time** (`data/Trends.kt`, `ui/TrendScreen.kt`): week, month, a year ago, by month and by weekday.
+- **Backup to a file the user picks**, sync when the ring comes near, and nights on the clock the wearer had (`phone_summary_json`).
+
 ### Android-specific divergences (deliberate, not bugs)
 
 - **Typography**: iOS uses New York (system serif) and SF Mono. Neither exists on Android, so

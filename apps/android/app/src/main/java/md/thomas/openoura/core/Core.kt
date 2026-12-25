@@ -1,12 +1,14 @@
 package md.thomas.openoura.core
 
 import android.content.Context
+import md.thomas.openoura.data.Signals
 import md.thomas.openoura.data.Summary
 import md.thomas.openoura.data.SummaryJson
 import md.thomas.openoura.store.DB
 import md.thomas.openoura.store.ZoneLog
 import uniffi.oura_core.quickSummaryJson
 import uniffi.oura_core.phoneSummaryJson
+import uniffi.oura_core.signalsJson
 
 /**
  * The shared Rust brain, as seen from Android. `summary_json` is the SAME
@@ -27,6 +29,13 @@ object Core {
             return Summary(error = "core call failed: ${e.message ?: e.toString()}")
         }
         return decode(json)
+    }
+
+    /** Every measurement between two moments: what the zooming charts are drawn from. */
+    fun signals(context: Context, from: Double, to: Double): Signals = try {
+        SummaryJson.decodeFromString(Signals.serializer(), signalsJson(DB.readPath(context), from, to))
+    } catch (e: Throwable) {
+        Signals(error = e.message ?: e.toString())
     }
 
     /** `{serials, device, event_counts, decoded_events}` — used by the diagnostics panel. */

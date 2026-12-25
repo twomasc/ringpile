@@ -145,7 +145,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             onOpenDay = { day, sleep -> go(Route.DayReport(day, sleep)) },
             onOpenAllDays = { go(Route.AllDays) },
             onOpenSleepDebt = { go(Route.SleepDebt) },
-            onOpenVital = { go(Route.Vital(it)) },
+            onOpenVital = { go(Route.Vital(it, day = it == VitalKind.ENERGY)) },
             onOpenPulse = { go(Route.Vital(VitalKind.HEART_RATE, day = true)) },
             onBreathe = { go(Route.Breathe) },
             pulse = ring.pulse,

@@ -64,6 +64,8 @@ private val YMD_HM = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 private fun clock(at: Double, offset: Double, format: DateTimeFormatter): String =
     Instant.ofEpochSecond(at.toLong()).atOffset(ZoneOffset.ofTotalSeconds(offset.toInt())).format(format)
 
+internal fun hm(at: Double, offset: Double): String = clock(at, offset, HM)
+
 private val WIDTHS = listOf(24.0 to "24 h", 6.0 to "6 h", 1.0 to "1 h")
 
 /** Every measurement of one kind on a timeline: a day, zoomed as far in as ten minutes. */
@@ -150,7 +152,7 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
                 VitalKind.HRV -> "Averages of five minutes each. The ring measures HRV while you rest or sleep, so most of the day is empty."
                 VitalKind.TEMP -> "Skin temperature is only measured reliably while you sleep."
                 VitalKind.OXYGEN -> "Blood oxygen is measured while you sleep."
-                VitalKind.READINESS -> ""
+                VitalKind.READINESS, VitalKind.ENERGY -> ""
             }
         )
     }

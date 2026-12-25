@@ -80,13 +80,16 @@ fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: (
                 onSelect = { span = spans[it] },
             )
             if (span == Span.DAY) {
-                DayTimeline(kind, refresh = s)
+                if (kind == VitalKind.ENERGY) EnergyDays(s) else DayTimeline(kind, refresh = s)
                 return@Column
             }
             Text(kind.caption, fontFamily = Obs.prose, fontSize = 14.sp, lineHeight = 20.sp, color = colors.ink2)
             val latest = trends.latest
             if (latest == null) {
-                EmptyNote("No nights yet. The first one is here the morning after you have slept with the ring on.")
+                EmptyNote(
+                    if (kind == VitalKind.ENERGY) "No whole day yet. The first one is here when you have worn the ring from one night to the next."
+                    else "No nights yet. The first one is here the morning after you have slept with the ring on."
+                )
                 return@Column
             }
             LastNight(kind, picked ?: latest, isLatest = picked == null || picked == latest, usual = usual)
@@ -104,7 +107,7 @@ fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: (
                 )
                 Said(
                     listOfNotNull(
-                        "Each dot is a ${kind.noun}. Touch the chart to read one.",
+                        "Each dot is ${if (kind == VitalKind.ENERGY) "an" else "a"} ${kind.noun}. Touch the chart to read one.",
                         "The line is the average of the last 7 days.".takeIf { trends.weekly(shown).size > 1 },
                         "The grey band is where most of your ${kind.noun}s lie.".takeIf { usual != null && trends.spread != null },
                     ).joinToString(" ")
@@ -116,6 +119,10 @@ fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: (
                 ReadinessDetails(s.readiness[on], on, shown.mapNotNull { s.readiness[it.day.toString()] })
             }
 
+            if (kind == VitalKind.ENERGY) {
+                EnergyDetails(s, (picked ?: latest).day.toString(), shown.mapNotNull { s.energy[it.day.toString()] })
+            }
+
             Rule("compared")
             val versus = trends.versus
             for (v in versus) VersusRow(kind, v)
@@ -123,18 +130,21 @@ fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: (
 
             if (trends.months.size > 1) {
                 Rule("month by month")
-                Bars(kind, trends.months.take(12).map { Bar(it.month.toString(), it.average, nightsIn(it)) })
+                Bars(kind, trends.months.take(12).map { Bar(it.month.toString(), it.average, countIn(kind, it)) })
             }
             trends.weekdays?.let { days ->
-                Rule("by the day you woke up")
+                Rule(if (kind == VitalKind.ENERGY) "by the day of the week" else "by the day you woke up")
                 Bars(kind, days.map { (d, v) -> Bar(dayName(d), v, null) })
-                Said("The last six months. Mornings after late nights or alcohol often stand out here.")
+                Said("The last six months." + if (kind == VitalKind.ENERGY) "" else " Mornings after late nights or alcohol often stand out here.")
             }
         }
     }
 }
 
-private fun nightsIn(m: MonthOf): String = if (m.nights == 1) "1 night" else "${m.nights} nights"
+private fun countIn(kind: VitalKind, m: MonthOf): String {
+    val noun = if (kind == VitalKind.ENERGY) "day" else "night"
+    return if (m.nights == 1) "1 $noun" else "${m.nights} ${noun}s"
+}
 
 private fun dayName(d: DayOfWeek): String = d.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
 
@@ -150,7 +160,7 @@ private fun comingUp(t: Trends): String? = when {
 private fun LastNight(kind: VitalKind, night: Night, isLatest: Boolean, usual: Double?) {
     val colors = Obs.colors
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        ObsTag(if (isLatest) "latest ${kind.noun} · ${night.day}" else if (kind.hasDay) "night to ${night.day}" else "${night.day}")
+        ObsTag(if (isLatest) "latest ${kind.noun} · ${night.day}" else if (kind.noun == "night") "night to ${night.day}" else "${night.day}")
         Row(verticalAlignment = Alignment.Bottom) {
             Text(fmt(night.value, kind.decimals), fontFamily = Obs.mono, fontSize = 40.sp, fontWeight = FontWeight.Medium, color = colors.ink)
             Spacer(Modifier.width(6.dp))
@@ -195,11 +205,11 @@ private fun VersusRow(kind: VitalKind, v: Versus) {
                 Modifier.weight(1f), fontFamily = Obs.mono, fontSize = 18.sp, fontWeight = FontWeight.Medium, color = colors.ink,
             )
             // A temperature in percent means nothing: 0.3 degrees is the news, not 0.9%.
-            val percent = v.percent?.takeIf { kind != VitalKind.TEMP && kind != VitalKind.READINESS }
+            val percent = v.percent?.takeIf { kind != VitalKind.TEMP && !kind.isScore }
             Text(
                 kind.said("$sign${fmt(abs(v.change), decimals)}") + (percent?.let { " · $sign${fmt(abs(it))}%" } ?: ""),
                 fontFamily = Obs.mono, fontSize = 13.sp,
-                color = colors.tone(if (kind == VitalKind.READINESS) v.percent else percent, kind.goodWhenPositive, threshold = 5.0),
+                color = colors.tone(if (kind.isScore) v.percent else percent, kind.goodWhenPositive, threshold = 5.0),
             )
         }
         Text("${v.beforeNights} ${kind.noun}s, then ${v.nowNights}", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
@@ -250,7 +260,7 @@ private fun TrendChart(
     picked: Night?,
     onPick: (Night?) -> Unit,
 ) {
-    if (nights.isEmpty()) return EmptyNote("No nights in this stretch.")
+    if (nights.isEmpty()) return EmptyNote("No ${kind.noun}s in this stretch.")
     val colors = Obs.colors
     val measurer = rememberTextMeasurer()
     val label = TextStyle(fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
@@ -272,7 +282,7 @@ private fun TrendChart(
     Canvas(
         Modifier.fillMaxWidth().height(230.dp)
             .semantics {
-                contentDescription = "${kind.heading}, ${nights.size} nights from ${nights.first().day} to $to, " +
+                contentDescription = "${kind.heading}, ${nights.size} ${kind.noun}s from ${nights.first().day} to $to, " +
                     "from ${fmt(nights.minOf { it.value }, kind.decimals)} to ${fmt(nights.maxOf { it.value }, kind.decimals)} ${kind.unit}"
             }
             .pointerInput(nights) { detectTapGestures { onPick(nearest(it.x, size.width.toFloat(), density)) } }

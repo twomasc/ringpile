@@ -21,7 +21,7 @@ data class Signals(
         VitalKind.HEART_RATE -> hr
         VitalKind.TEMP -> temp
         VitalKind.OXYGEN -> spo2
-        VitalKind.READINESS -> emptyList()
+        VitalKind.READINESS, VitalKind.ENERGY -> emptyList()
     }.mapNotNull { if (it.size == 2) Sample(it[0], it[1]) else null }
 
     fun newest(kind: VitalKind): Double? = newest[
@@ -31,6 +31,7 @@ data class Signals(
             VitalKind.TEMP -> "temp"
             VitalKind.OXYGEN -> "spo2"
             VitalKind.READINESS -> "readiness"
+            VitalKind.ENERGY -> "energy"
         }
     ]
 }

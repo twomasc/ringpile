@@ -53,6 +53,10 @@ What that means for you:
 - **A quiet morning message** and a low-battery warning, if you turn them on.
 - **Readiness each morning**, 0 to 100, from your HRV, lowest pulse, temperature, sleep, sleep debt and yesterday's activity
   against your own last 30 nights. It is this app's own recipe, not Oura's score, and it shows what it is made of.
+- **Energy through the day**, 0 to 100. It starts at the morning's readiness and falls as you are awake, move, or sit still with
+  a raised pulse; rest and naps give some back. Midnight to midnight, with what each quarter of an hour was:
+  moving, still with a raised or a calm pulse, or asleep. It stops at the ring's newest reading. The amounts are
+  this app's own judgement, not a measurement.
 - **Steps and spells on the move.** An estimate of your steps, and every stretch of ten minutes or more at a brisk walk or
   harder. The ring does not say how many steps you took or what you were doing, so the app does not claim to know.
 - **Light or dark**, whatever the phone is set to, with outlines and text checked against the WCAG contrast limits.

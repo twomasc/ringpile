@@ -143,6 +143,40 @@ data class Readiness(val score: Double, val parts: List<ReadinessPart> = emptyLi
 @Serializable
 data class ReadinessPart(val key: String, val score: Double, val value: Double, val usual: Double? = null)
 
+/** What was left through one day, 0 to 100, from waking up to the newest reading or the next night. */
+@Serializable
+data class EnergyDay(
+    @SerialName("slept_from_unix") val sleptFrom: Double = 0.0,
+    @SerialName("woke_unix") val wokeUnix: Double = 0.0,
+    @SerialName("end_unix") val endUnix: Double = 0.0,
+    val start: Double,
+    val now: Double,
+    /** At waking up, then every quarter of an hour. */
+    val levels: List<Double> = emptyList(),
+    /** A letter for each quarter of an hour: see [md.thomas.openoura.ui.quarterSaid]. */
+    val kinds: String = "",
+    /** How hard the movement or how high the pulse was in it, 0 to 100. */
+    val heights: List<Double> = emptyList(),
+    val awake: Double = 0.0,
+    val movement: Double = 0.0,
+    val pulse: Double = 0.0,
+    val rest: Double = 0.0,
+    /** Minutes the ring sent nothing about. */
+    @SerialName("blind_min") val blindMin: Double = 0.0,
+    /** Followed to the next night with the ring on for most of it. */
+    val whole: Boolean = false,
+) {
+    val word: String
+        get() = when {
+            now >= 70 -> "Plenty left"
+            now >= 40 -> "Enough left"
+            now >= 20 -> "Running low"
+            else -> "Nearly empty"
+        }
+
+    val samples: List<Sample> get() = levels.mapIndexed { i, v -> Sample(wokeUnix + i * 900.0, v) }
+}
+
 /** Ten minutes or more on the move. [start] is HH:MM on the wearer's clock. */
 @Serializable
 data class ActivitySpell(val start: String, val minutes: Int, val vigorous: Boolean = false) {
@@ -252,6 +286,8 @@ data class Summary(
     @SerialName("activity_spells") val activitySpells: Map<String, List<ActivitySpell>> = emptyMap(),
     /** date → how ready the body looked that morning; absent until there is a week of nights */
     val readiness: Map<String, Readiness> = emptyMap(),
+    /** date → what was left through that day; only for days with a readiness */
+    val energy: Map<String, EnergyDay> = emptyMap(),
     /** [RingFeature.id] → when it last sent something (unix) */
     @SerialName("feature_last") val featureLast: Map<String, Double> = emptyMap(),
     /** date → steps / active-kcal / total-kcal */
@@ -344,13 +380,21 @@ data class DatedVital(val date: String, val value: Double) {
 }
 
 enum class VitalKind {
-    HRV, HEART_RATE, TEMP, OXYGEN, READINESS;
+    HRV, HEART_RATE, TEMP, OXYGEN, READINESS, ENERGY;
 
     /** Readiness is worked out once a morning, so there is no day of measurements to look into. */
     val hasDay: Boolean get() = this != READINESS
 
     /** What one point is. */
-    val noun: String get() = if (this == READINESS) "morning" else "night"
+    val noun: String
+        get() = when (this) {
+            READINESS -> "morning"
+            ENERGY -> "evening"
+            else -> "night"
+        }
+
+    /** On a scale of its own from 0 to 100, where a change in percent says nothing. */
+    val isScore: Boolean get() = this == READINESS || this == ENERGY
 
     /** A number with its unit, if it has one. */
     fun said(value: String): String = "$value $unit".trim()
@@ -362,6 +406,7 @@ enum class VitalKind {
             TEMP -> "skin temp"
             OXYGEN -> "blood o₂"
             READINESS -> "readiness"
+            ENERGY -> "energy left"
         }
 
     /** The page about it, which holds the day as well as the nights. */
@@ -372,6 +417,7 @@ enum class VitalKind {
             TEMP -> "Skin temperature"
             OXYGEN -> "Blood oxygen"
             READINESS -> "Readiness"
+            ENERGY -> "Energy"
         }
 
     val unit: String
@@ -380,7 +426,7 @@ enum class VitalKind {
             HEART_RATE -> "bpm"
             TEMP -> "°c"
             OXYGEN -> "%"
-            READINESS -> ""
+            READINESS, ENERGY -> ""
         }
 
     val caption: String
@@ -390,6 +436,7 @@ enum class VitalKind {
             TEMP -> "Nightly skin temperature"
             OXYGEN -> "Nightly average blood oxygen"
             READINESS -> "How ready your body looked each morning, 0 to 100, measured against your own last 30 nights."
+            ENERGY -> "What you had left each evening when you went to bed, 0 to 100. Days when the ring was off for long are left out."
         }
 
     val decimals: Int get() = if (this == TEMP) 1 else 0
@@ -400,18 +447,19 @@ enum class VitalKind {
         TEMP -> s.nightlySeries { it.skinTemp }
         OXYGEN -> s.nightlySeries { it.spo2Mean }
         READINESS -> s.readiness.toSortedMap().map { (day, r) -> DatedVital(day, r.score) }
+        ENERGY -> s.energy.filterValues { it.whole }.toSortedMap().map { (day, e) -> DatedVital(day, e.now) }
     }
 
     fun baseline(s: Summary): Double? = when (this) {
         HRV -> s.vitals.hrv.baseline
         HEART_RATE -> s.vitals.rhr.baseline
-        READINESS -> series(s).dropLast(1).takeLast(30).map { it.value }.takeIf { it.size >= 7 }?.average()
+        READINESS, ENERGY -> series(s).dropLast(1).takeLast(30).map { it.value }.takeIf { it.size >= 7 }?.average()
         else -> null
     }
 
     val goodWhenPositive: Boolean
         get() = when (this) {
-            HRV, OXYGEN, READINESS -> true
+            HRV, OXYGEN, READINESS, ENERGY -> true
             HEART_RATE, TEMP -> false
         }
 }

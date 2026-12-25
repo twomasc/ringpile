@@ -13,6 +13,7 @@
 //! `docs/clients.md`.
 
 pub mod hourly_hr;
+pub mod energy;
 pub mod readiness;
 pub mod research_export;
 pub mod ring_time;
@@ -2190,6 +2191,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
     let mut ring_sleep_state: Vec<(i64, i64)> = Vec::new();
     let mut pulse_support: Vec<(i64, i64, usize)> = Vec::new();
     let mut latest_hr: Option<(f64, f64)> = None; // (wall-clock unix, bpm)
+    let mut readings = energy::Readings::default();
     let mut present_recent = std::collections::HashSet::new();
     // "recent" = within 10 days of the newest data, measured in wall-clock so it never
     // sweeps in an older epoch that happens to share a high raw ds.
@@ -2288,6 +2290,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
                         .filter(|bpm| (30.0..=240.0).contains(bpm))
                     {
                         let at = unix_s_at(*ds, *cu);
+                        readings.pulse.push((at, bpm));
                         if latest_hr.map_or(true, |(current, _)| at > current) {
                             latest_hr = Some((at, bpm));
                         }
@@ -2579,6 +2582,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
     // prior observations yields `None` so `score_night` explicitly renormalizes without
     // self-inclusion or future-data leakage.
     let mut mornings: std::collections::BTreeMap<i64, readiness::Morning> = Default::default();
+    let mut main_sleeps: Vec<(i64, i64)> = Vec::new();
     let mut prior_main_rhr: Vec<(f64, f64)> = Vec::new();
     let mut prior_main_hrv: Vec<(f64, f64)> = Vec::new();
     for nt in &nights {
@@ -2788,7 +2792,10 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         night_json["stages_5min"] = json!(stages_5min);
         night_json["stages_t0_unix"] = json!(stages_t0_unix);
         nights_json.push(night_json);
-        if is_main_sleep {
+        if !is_main_sleep {
+            readings.naps.push((start_unix as i64, end_unix as i64));
+        } else {
+            main_sleeps.push((start_unix as i64, end_unix as i64));
             let day = (end_unix as i64 + offset_seconds(zone.at(end_unix))).div_euclid(86_400);
             mornings.insert(day, readiness::Morning {
                 day,
@@ -2896,6 +2903,8 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
                     e.0 += (mv - 1.0).max(0.0) * weight / 60.0;
                     e.1 += step_rate;
                     // The highest, not the sum: the same minute can be sent twice.
+                    let highest = readings.met.entry((unix / 60.0).floor() as i64).or_insert(mv);
+                    *highest = highest.max(mv);
                     let highest = met_abs.entry((local / 60.0).floor() as i64).or_insert(mv);
                     *highest = highest.max(mv);
                     *met_min.entry((local / 60.0).floor() as i64).or_insert(0.0) +=
@@ -2968,6 +2977,24 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         .enumerate()
         .filter_map(|(i, m)| Some((ymd(m.day), readiness::readiness(m, &mornings[..i])?)))
         .collect();
+    // A day begins where its last main sleep ended.
+    main_sleeps.sort_unstable();
+    let mut energy_days: std::collections::BTreeMap<i64, energy::Day> = Default::default();
+    for (i, &(slept_from, woke)) in main_sleeps.iter().enumerate() {
+        let day = (woke + offset_seconds(zone.at(woke as f64))).div_euclid(86_400);
+        energy_days.insert(day, energy::Day {
+            day,
+            woke,
+            slept_from,
+            next_bed: main_sleeps[i + 1..].iter().map(|s| s.0).find(|bed| *bed >= woke),
+            readiness: readiness_days.get(&ymd(day)).and_then(|r| r["score"].as_f64()),
+        });
+    }
+    let energy_by_day: serde_json::Map<String, Value> =
+        energy::energy(&energy_days.into_values().collect::<Vec<_>>(), readings)
+            .into_iter()
+            .map(|(day, e)| (ymd(day), e))
+            .collect();
     let mut activity_spells: serde_json::Map<String, Value> = Default::default();
     for spell in spells::spells(&met_abs) {
         let (y, mo, dd) = civil(spell.start.div_euclid(1440));
@@ -3294,6 +3321,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         "activity_profile": activity_profile,
         "activity_spells": activity_spells,
         "readiness": readiness_days,
+        "energy": energy_by_day,
         "feature_last": feature_last,
         "activity_daily": activity_daily,
         "vitals": {

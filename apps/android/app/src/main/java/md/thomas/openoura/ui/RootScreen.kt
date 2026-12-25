@@ -115,6 +115,12 @@ fun RootScreen(
 
         item { PulseCard(pulse, refresh = s, onMeasure, onStopMeasuring, onOpenPulse, onBreathe) }
 
+        s.energy.keys.maxOrNull()?.let { day ->
+            item {
+                EnergyCard(s, day, today = day == java.time.LocalDate.now().toString(), onOpen = { onOpenVital(VitalKind.ENERGY) })
+            }
+        }
+
         // The newest morning there is. Until a week of nights has given one, the line about the trend.
         val morning = s.readiness.keys.maxOrNull()
         if (morning != null) item {

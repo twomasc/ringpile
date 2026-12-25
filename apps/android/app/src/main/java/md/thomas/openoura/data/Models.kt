@@ -121,6 +121,28 @@ data class Profile(
     @SerialName("ring_size") val ringSize: Double? = null,
 )
 
+/** Ringpile's own 0 to 100, and what it is made of. Not Oura's score. */
+@Serializable
+data class Readiness(val score: Double, val parts: List<ReadinessPart> = emptyList()) {
+    val word: String
+        get() = when {
+            score >= 85 -> WORDS[0]
+            score >= 70 -> WORDS[1]
+            score >= 55 -> WORDS[2]
+            else -> WORDS[3]
+        }
+
+    /** The part that cost the most, when one did. */
+    val heldBackBy: ReadinessPart? get() = parts.minByOrNull { it.score }?.takeIf { it.score < 75 }
+
+    companion object {
+        val WORDS = listOf("Ready", "Fine", "Go a little easy", "Take it easy")
+    }
+}
+
+@Serializable
+data class ReadinessPart(val key: String, val score: Double, val value: Double, val usual: Double? = null)
+
 /** Ten minutes or more on the move. [start] is HH:MM on the wearer's clock. */
 @Serializable
 data class ActivitySpell(val start: String, val minutes: Int, val vigorous: Boolean = false) {
@@ -228,6 +250,10 @@ data class Summary(
     @SerialName("activity_profile") val activityProfile: Map<String, List<Double>> = emptyMap(),
     /** date → stretches on the move, found in the minute-by-minute MET; what they were is not known */
     @SerialName("activity_spells") val activitySpells: Map<String, List<ActivitySpell>> = emptyMap(),
+    /** date → how ready the body looked that morning; absent until there is a week of nights */
+    val readiness: Map<String, Readiness> = emptyMap(),
+    /** [RingFeature.id] → when it last sent something (unix) */
+    @SerialName("feature_last") val featureLast: Map<String, Double> = emptyMap(),
     /** date → steps / active-kcal / total-kcal */
     @SerialName("activity_daily") val activityDaily: Map<String, DailyStat> = emptyMap(),
     val profile: Profile? = null,
@@ -318,7 +344,16 @@ data class DatedVital(val date: String, val value: Double) {
 }
 
 enum class VitalKind {
-    HRV, HEART_RATE, TEMP, OXYGEN;
+    HRV, HEART_RATE, TEMP, OXYGEN, READINESS;
+
+    /** Readiness is worked out once a morning, so there is no day of measurements to look into. */
+    val hasDay: Boolean get() = this != READINESS
+
+    /** What one point is. */
+    val noun: String get() = if (this == READINESS) "morning" else "night"
+
+    /** A number with its unit, if it has one. */
+    fun said(value: String): String = "$value $unit".trim()
 
     val title: String
         get() = when (this) {
@@ -326,6 +361,7 @@ enum class VitalKind {
             HEART_RATE -> "resting pulse"
             TEMP -> "skin temp"
             OXYGEN -> "blood o₂"
+            READINESS -> "readiness"
         }
 
     /** The page about it, which holds the day as well as the nights. */
@@ -335,6 +371,7 @@ enum class VitalKind {
             HEART_RATE -> "Pulse"
             TEMP -> "Skin temperature"
             OXYGEN -> "Blood oxygen"
+            READINESS -> "Readiness"
         }
 
     val unit: String
@@ -343,6 +380,7 @@ enum class VitalKind {
             HEART_RATE -> "bpm"
             TEMP -> "°c"
             OXYGEN -> "%"
+            READINESS -> ""
         }
 
     val caption: String
@@ -351,6 +389,7 @@ enum class VitalKind {
             HEART_RATE -> "Nightly minimum resting heart rate"
             TEMP -> "Nightly skin temperature"
             OXYGEN -> "Nightly average blood oxygen"
+            READINESS -> "How ready your body looked each morning, 0 to 100, measured against your own last 30 nights."
         }
 
     val decimals: Int get() = if (this == TEMP) 1 else 0
@@ -360,17 +399,19 @@ enum class VitalKind {
         HEART_RATE -> s.nightlySeries { it.rhr }
         TEMP -> s.nightlySeries { it.skinTemp }
         OXYGEN -> s.nightlySeries { it.spo2Mean }
+        READINESS -> s.readiness.toSortedMap().map { (day, r) -> DatedVital(day, r.score) }
     }
 
     fun baseline(s: Summary): Double? = when (this) {
         HRV -> s.vitals.hrv.baseline
         HEART_RATE -> s.vitals.rhr.baseline
+        READINESS -> series(s).dropLast(1).takeLast(30).map { it.value }.takeIf { it.size >= 7 }?.average()
         else -> null
     }
 
     val goodWhenPositive: Boolean
         get() = when (this) {
-            HRV, OXYGEN -> true
+            HRV, OXYGEN, READINESS -> true
             HEART_RATE, TEMP -> false
         }
 }

@@ -1,7 +1,8 @@
 """A pretend Oura Ring 4 for the emulator. Same manners as the notes in open_oura's docs/factory-reset.md:
 fresh from a reset it bonds with anyone and takes a key; once it holds one it hangs up on a phone that
 is not bonded, and bonds with nobody new. Commands, one per line, in ./cmd:
-  adv on|off     lose-answer (next key: take it, then drop the link)     battery N     drop (the link)     state"""
+  adv on|off     lose-answer (next key: take it, then drop the link)     battery N     drop (the link)     state
+  mute on|off (say nothing when asked what it measures, as another generation might)"""
 import asyncio, json, math, os, random, struct, sys, time, logging
 from bumble.device import Device, AdvertisingData, AdvertisingType
 from bumble.transport import open_transport_or_link
@@ -16,7 +17,7 @@ T0 = float(open("t0").read()) if os.path.exists("t0") else time.time() - 40 * 36
 open("t0","w").write(str(T0))
 def ds(): return int((time.time() - T0) * 10)
 def say(*a): print(time.strftime("%H:%M:%S"), *a, flush=True)
-S = {"key": None, "lose": False, "adv": True, "battery": 64}
+S = {"key": None, "lose": False, "adv": True, "battery": 64, "features": {0x0b: 0, 0x03: 0, 0x04: 0}}
 EVENTS = []
 def event(tag, body, at=None): EVENTS.append((at if at is not None else ds(), tag, bytes(body)))
 def keep():
@@ -64,6 +65,12 @@ async def main():
                 on, S["live"] = S.get("live"), d[4] == 2
                 if S["live"] and not on: asyncio.ensure_future(beats(conn))
                 return await send(conn, b"\x2f\x03\x27\x02\0")
+            if S.get("mute") and d[:2] in (b"\x2f\x03", b"\x2f\x02") and d[2] in (0x22, 0x20): return say("   (a ring that does not know the question)")
+            if d[:3] == b"\x2f\x03\x22" and d[3] in S["features"]:  # what it measures by itself
+                S["features"][d[3]] = d[4]; say("*** feature", d[3], "on" if d[4] else "off")
+                if d[3] == 0x0b and d[4]: at = ds(); event(0x7e, bytes(range(1, 15)), at); event(0x7f, bytes(range(1, 15)), at + 1)  # something to sync
+                return await send(conn, b"\x2f\x03\x23" + d[3:4] + b"\0")
+            if d[:3] == b"\x2f\x02\x20": return await send(conn, b"\x2f\x06\x21" + d[3:4] + bytes([S["features"].get(d[3], 1), 0, 0, 0]))
             if d[:4] == b"\x2f\x03\x22\x02": return await send(conn, b"\x2f\x03\x23\x02\0")
             if d[0] == 0x12:
                 event(0x42, d[2:6] + bytes([d[10] if len(d) > 10 else 0])); return await send(conn, b"\x13\x05\0\0\0\0\0")
@@ -121,6 +128,7 @@ async def main():
                 if w[0] == "drop":
                     for c in list(dev.connections.values()): await c.disconnect(0x15)
                 if w[0] == "lose-answer": S["lose"] = True
+                if w[0] == "mute": S["mute"] = w[1] == "on"
                 if w[0] == "battery": S["battery"] = int(w[1]); battery()
                 if w[0] == "state": say({**S, "key": bool(S["key"])}, "events", len(EVENTS), "bonds", os.path.exists(store))
             seen = len(lines)

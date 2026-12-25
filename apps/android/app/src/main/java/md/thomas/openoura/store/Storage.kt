@@ -3,6 +3,9 @@ package md.thomas.openoura.store
 import android.content.Context
 import android.content.SharedPreferences
 import md.thomas.openoura.data.BreathBook
+import md.thomas.openoura.data.FeatureState
+import md.thomas.openoura.data.MoveBook
+import md.thomas.openoura.data.RingFeature
 import md.thomas.openoura.data.Profile
 import md.thomas.openoura.data.Summary
 import md.thomas.openoura.data.SummaryJson
@@ -223,6 +226,59 @@ object BreathStore {
         tmp.writeText(SummaryJson.encodeToString(BreathBook.serializer(), book))
         tmp.renameTo(File(context.filesDir, FILE))
     }
+}
+
+/** What the stretches on the move were. In the backup. */
+object MoveStore {
+    const val FILE = "movement.json"
+
+    fun load(context: Context): MoveBook = try {
+        val f = File(context.filesDir, FILE)
+        if (f.exists()) SummaryJson.decodeFromString(MoveBook.serializer(), f.readText()) else MoveBook()
+    } catch (_: Exception) {
+        MoveBook()
+    }
+
+    fun save(context: Context, book: MoveBook) {
+        val tmp = File(context.filesDir, "$FILE.tmp")
+        tmp.writeText(SummaryJson.encodeToString(MoveBook.serializer(), book))
+        tmp.renameTo(File(context.filesDir, FILE))
+    }
+}
+
+/** What the ring is asked to measure, and what it says it does. */
+object FeatureStore {
+    private const val ASKING = "ring.features-asking"
+    private const val READ_AT = "ring.features-read-at"
+    private fun wanted(f: RingFeature) = "ring.feature-wanted.${f.id}"
+    private fun mode(f: RingFeature) = "ring.feature-mode.${f.id}"
+
+    fun states(context: Context): Map<RingFeature, FeatureState> = Prefs.of(context).let { p ->
+        RingFeature.entries.associateWith { f ->
+            val wish = if (p.contains(wanted(f))) p.getBoolean(wanted(f), false) else null
+            FeatureState(wish, p.getInt(mode(f), -1).takeIf { it >= 0 }, wish != null && p.getBoolean(ASKING, false))
+        }
+    }
+
+    fun want(context: Context, changes: Map<RingFeature, Boolean>) = Prefs.of(context).edit().apply {
+        for ((f, on) in changes) putBoolean(wanted(f), on)
+        putBoolean(ASKING, true)
+    }.apply()
+
+    /** Asked at once after a change and otherwise once a day: a factory reset switches them back, and asking takes seconds. */
+    fun due(context: Context, nowMs: Long): Boolean = Prefs.of(context).let {
+        it.getBoolean(ASKING, false) || nowMs - it.getLong(READ_AT, 0) > 24 * 3_600_000L
+    }
+
+    /** [asked]: the wishes the ring was given, so that one made meanwhile is still to be told. */
+    fun heard(context: Context, asked: Map<RingFeature, Boolean>, modes: Map<Int, Int?>, nowMs: Long) = Prefs.of(context).edit().apply {
+        for (f in RingFeature.entries) modes[f.id]?.let { putInt(mode(f), it) } ?: remove(mode(f))
+        if (wishes(context) == asked) putBoolean(ASKING, false)
+        putLong(READ_AT, nowMs)
+    }.apply()
+
+    fun wishes(context: Context): Map<RingFeature, Boolean> =
+        states(context).mapNotNull { (f, s) -> s.wanted?.let { f to it } }.toMap()
 }
 
 /** The UserDefaults equivalents from RingSync.swift / HealthExport.swift. */

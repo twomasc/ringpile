@@ -153,6 +153,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             onStopMeasuring = ring::stopPulse,
             lastSyncAtMs = ring.lastSuccessfulSyncAtMs,
             profileKnown = profileKnown,
+            moves = ring.moves,
             onOpenSettings = { go(Route.Settings) },
             modifier = base,
         )
@@ -161,6 +162,8 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             s = s,
             day = r.day,
             startOnSleep = r.sleep,
+            moves = ring.moves,
+            onSay = { spell, move -> ring.say(r.day, spell, move) },
             onBack = ::back,
             modifier = base,
         )
@@ -194,6 +197,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
 
         Route.Settings -> SettingsScreen(
             ring = ring,
+            featureLast = s?.featureLast.orEmpty(),
             onOpenRing = { go(Route.Sync) },
             onOpenProfile = { go(Route.Profile) },
             onRestored = {

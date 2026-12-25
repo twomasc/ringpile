@@ -451,6 +451,21 @@ pub fn add_research_marker(db_path: String, label: String) -> Result<f64, SyncEr
     Ok(now)
 }
 
+/// One of the ring's measurements to switch, by its id in `CAPTURE_FEATURES`.
+#[derive(uniffi::Record)]
+pub struct FeatureChange {
+    pub id: u8,
+    pub on: bool,
+}
+
+/// What the ring says of one: 0 off, 1 on by itself, others while something asks for it.
+/// `None` when it did not answer.
+#[derive(uniffi::Record, Debug, PartialEq)]
+pub struct RingFeature {
+    pub id: u8,
+    pub mode: Option<u8>,
+}
+
 /// A live sync session bound to a connected ring: Swift creates it with a writer,
 /// feeds inbound BLE frames via `push_frame`, then awaits `sync`.
 #[derive(uniffi::Object)]
@@ -603,6 +618,32 @@ impl RingSession {
                 reason: stop.borrow().clone().unwrap_or_else(|| "cancelled".into()) }),
             result = self.sync_inner(db_path, key_hex, progress) => result,
         }
+    }
+
+    /// Switch some of the ring's own measurements on or off and read back all of them, on a link
+    /// [`sync`](Self::sync) has just authenticated. A change the ring refuses is not an error:
+    /// what it says afterwards is the answer. Takes a second or two per question.
+    pub async fn ring_features(
+        &self,
+        changes: Vec<FeatureChange>,
+    ) -> Result<Vec<RingFeature>, SyncError> {
+        use oura_protocol::protocol::{feature, feature_mode, CAPTURE_FEATURES};
+        if let Some(c) = changes.iter().find(|c| !CAPTURE_FEATURES.iter().any(|f| f.0 == c.id)) {
+            return Err(SyncError::Failed(format!("not a feature to switch: {:#04x}", c.id)));
+        }
+        let client = OuraClient::new(FfiTransport {
+            tx: self.tx.clone(),
+            writer: self.writer.clone(),
+        });
+        let mut ordered = changes;
+        // The exercise pulse depends on the step sensor.
+        ordered.sort_by_key(|c| (c.id != feature::REAL_STEPS, c.id));
+        for c in ordered {
+            let mode = if c.on { feature_mode::AUTOMATIC } else { feature_mode::OFF };
+            let _ = client.set_feature_mode(c.id, mode).await;
+        }
+        let found = client.capture_features().await;
+        Ok(found.into_iter().map(|f| RingFeature { id: f.id, mode: f.mode }).collect())
     }
 
     /// Measure the pulse now, for up to `seconds`, one call to `listener` per beat. The ring has
@@ -1042,6 +1083,7 @@ mod tests {
     /// runs the real challenge against the key it holds.
     struct FakeRing {
         key: std::sync::Mutex<Option<[u8; 16]>>,
+        steps: std::sync::atomic::AtomicU8,
         /// Take the next key but let the answer get lost, as when the link drops right there.
         drop_next_answer: std::sync::atomic::AtomicBool,
         session: std::sync::Mutex<std::sync::Weak<RingSession>>,
@@ -1052,6 +1094,7 @@ mod tests {
         fn with_key(key: Option<[u8; 16]>) -> Arc<Self> {
             Arc::new(Self {
                 key: std::sync::Mutex::new(key),
+                steps: 0.into(),
                 drop_next_answer: false.into(),
                 session: Default::default(),
                 sent: Default::default(),
@@ -1084,6 +1127,16 @@ mod tests {
                     });
                     Some(vec![0x2f, 0x02, 0x2e, if right { 0x00 } else { 0x01 }])
                 }
+                // takes the step sensor, refuses the PPG sampler, and is silent on the rest
+                [0x2f, 0x03, 0x22, 0x0b, mode] => {
+                    self.steps.store(*mode, Ordering::SeqCst);
+                    Some(vec![0x2f, 0x03, 0x23, 0x0b, 0x00])
+                }
+                [0x2f, 0x03, 0x22, 0x0d, _] => Some(vec![0x2f, 0x03, 0x23, 0x0d, 0x01]),
+                [0x2f, 0x02, 0x20, 0x0b] => {
+                    Some(vec![0x2f, 0x06, 0x21, 0x0b, self.steps.load(Ordering::SeqCst), 0, 0, 0])
+                }
+                [0x2f, 0x02, 0x20, 0x0d] => Some(vec![0x2f, 0x06, 0x21, 0x0d, 0, 0, 0, 0]),
                 // a beat 733 ms after the last, sent once the stream is asked for
                 [0x2f, 0x03, 0x26, 0x02, 0x02] => {
                     Some(vec![0x2f, 0x0f, 0x28, 0x02, 0x01, 0x02, 0, 0, 0xdd, 0x12, 0, 0, 0, 0, 0x42, 0x0c, 0x7f])
@@ -1122,6 +1175,19 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_measurement_is_switched_and_a_refusal_shows_in_the_answer() {
+        let ring = FakeRing::with_key(Some([1; 16]));
+        let session = ring.connect();
+        let on = |id| FeatureChange { id, on: true };
+        let found = session.ring_features(vec![on(0x0d), on(0x0b)]).await.unwrap();
+        let mode = |id| found.iter().find(|f| f.id == id).unwrap().mode;
+        assert_eq!((mode(0x0b), mode(0x0d), mode(0x04)), (Some(1), Some(0), None));
+        let writes: Vec<u8> = ring.sent.lock().unwrap().iter().filter(|w| w[2] == 0x22).map(|w| w[3]).collect();
+        assert_eq!(writes, vec![0x0b, 0x0d], "the step sensor first");
+        assert!(session.ring_features(vec![on(0x01)]).await.is_err());
+    }
+
+    #[tokio::test]
     async fn the_pulse_streams_live_until_it_is_stopped() {
         let ring = FakeRing::with_key(parse_key(MINE));
         let session = ring.connect();

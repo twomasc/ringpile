@@ -1,5 +1,6 @@
 package md.thomas.openoura.ui
 
+import md.thomas.openoura.data.MoveBook
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,6 +61,7 @@ fun RootScreen(
     onStopMeasuring: () -> Unit,
     lastSyncAtMs: Long?,
     profileKnown: Boolean,
+    moves: MoveBook,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -113,7 +115,15 @@ fun RootScreen(
 
         item { PulseCard(pulse, refresh = s, onMeasure, onStopMeasuring, onOpenPulse, onBreathe) }
 
-        s.digest?.takeIf { it.isNotBlank() }?.let { digest ->
+        // The newest morning there is. Until a week of nights has given one, the line about the trend.
+        val morning = s.readiness.keys.maxOrNull()
+        if (morning != null) item {
+            ReadinessCard(
+                readiness = s.readiness.getValue(morning), day = morning, today = morning == java.time.LocalDate.now().toString(),
+                series = VitalKind.READINESS.series(s).takeLast(30).map { it.value },
+                onOpen = { onOpenVital(VitalKind.READINESS) },
+            )
+        } else s.digest?.takeIf { it.isNotBlank() }?.let { digest ->
             item { Text(digest, fontFamily = Obs.prose, fontSize = 16.sp, color = colors.ink) }
         }
 
@@ -125,6 +135,7 @@ fun RootScreen(
                     day = today,
                     onSleep = { onOpenDay(today, true) },
                     onActivity = { onOpenDay(today, false) },
+                    moves = moves,
                 )
             }
         }

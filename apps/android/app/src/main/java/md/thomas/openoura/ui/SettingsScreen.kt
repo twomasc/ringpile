@@ -52,7 +52,7 @@ import md.thomas.openoura.notify.Reminders
 
 /** What can be set, with how it stands now on every line; the long parts fold out. */
 @Composable
-fun SettingsScreen(ring: RingSync, onOpenProfile: () -> Unit, onOpenRing: () -> Unit, onRestored: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfile: () -> Unit, onOpenRing: () -> Unit, onRestored: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val backedUp = rememberSaveable { Backup.state(context).on }
     Sheet("Settings", onBack) {
@@ -77,6 +77,8 @@ fun SettingsScreen(ring: RingSync, onOpenProfile: () -> Unit, onOpenRing: () -> 
 
             if (backedUp) DataPart(onOpenProfile, onRestored)
 
+            FeaturesPart(ring, featureLast)
+
             Rule("the ring")
             ActionRow("Your ring: sync, key, pairing", go = true, onClick = onOpenRing)
             CompanionPart()
@@ -85,6 +87,18 @@ fun SettingsScreen(ring: RingSync, onOpenProfile: () -> Unit, onOpenRing: () -> 
             AboutPart()
         }
     }
+}
+
+@Composable
+private fun FeaturesPart(ring: RingSync, featureLast: Map<String, Double>) {
+    val now = System.currentTimeMillis() / 1000.0
+    Rule("what the ring measures")
+    for ((feature, state) in ring.features) {
+        val last = featureLast["${feature.id}"]
+        Toggle(feature.label, feature.about, state.shown(last, now)) { ring.want(feature, it) }
+        state.said(last, now) { fmtAgo(((now - it) * 1000).toLong()) }?.let { Said(it, strong = true) }
+    }
+    Said("All of these are extras: the app works without them. More of them may use more of the ring's battery.")
 }
 
 @Composable

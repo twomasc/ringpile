@@ -14,7 +14,12 @@ import md.thomas.openoura.data.BreathBook
 import md.thomas.openoura.data.BreathPlan
 import md.thomas.openoura.data.BreathSession
 import md.thomas.openoura.data.Rhythm
+import md.thomas.openoura.data.ActivitySpell
+import md.thomas.openoura.data.Move
+import md.thomas.openoura.data.RingFeature
+import md.thomas.openoura.store.FeatureStore
 import md.thomas.openoura.store.BreathStore
+import md.thomas.openoura.store.MoveStore
 import md.thomas.openoura.diag.Diagnostics.log
 import md.thomas.openoura.store.DB
 import md.thomas.openoura.store.Prefs
@@ -46,6 +51,10 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
     var lastSuccessfulSyncAtMs by mutableStateOf<Long?>(null)
         private set
 
+    /** What the ring measures by itself; read again when a sync ends, which is when it has answered. */
+    var features by mutableStateOf(FeatureStore.states(app))
+        private set
+
     private val context: Context get() = getApplication()
 
     init {
@@ -60,11 +69,13 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
     fun reread() {
         lastSuccessfulSyncAtMs = Prefs.of(context).getLong(Prefs.LAST_SUCCESSFUL_SYNC_AT, 0L).takeIf { it > 0 }
         breathBook = BreathStore.load(context)
+        moves = MoveStore.load(context)
     }
 
     private fun onWorkInfos(infos: List<WorkInfo>) {
         val running = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
         busy = running != null
+        if (!busy) features = FeatureStore.states(context)
 
         // Every kind of sync leaves its last result behind; only the newest is the truth. One that
         // was skipped (just synced, or another under way) has nothing to say.
@@ -164,6 +175,22 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
 
     fun stopPulse() {
         measuring?.stopPulse()
+    }
+
+    /** What the stretches on the move were, as told. */
+    var moves by mutableStateOf(MoveStore.load(app))
+        private set
+
+    fun say(day: String, spell: ActivitySpell, move: Move?) {
+        moves = moves.say(day, spell, move)
+        MoveStore.save(context, moves)
+    }
+
+    /** The ring is told at the next sync, so one is asked for at once. */
+    fun want(feature: RingFeature, on: Boolean) {
+        FeatureStore.want(context, RingFeature.change(feature, on))
+        features = FeatureStore.states(context)
+        if (hasStoredKey()) sync()
     }
 
     var breathBook by mutableStateOf(BreathStore.load(app))

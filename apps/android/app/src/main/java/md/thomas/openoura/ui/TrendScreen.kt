@@ -62,9 +62,10 @@ private enum class Span(val label: String, val days: Int?) {
 @Composable
 fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: () -> Unit) {
     val colors = Obs.colors
-    var span by rememberSaveable { mutableStateOf(if (startOnDay) Span.DAY else Span.MONTH) }
+    var span by rememberSaveable { mutableStateOf(if (startOnDay && kind.hasDay) Span.DAY else Span.MONTH) }
     val trends = remember(s, kind) { Trends(kind.series(s)) }
     val usual = kind.baseline(s)
+    val spans = Span.entries.filter { it != Span.DAY || kind.hasDay }
     var picked by remember(span, trends) { mutableStateOf<Night?>(null) }
 
     Sheet(kind.heading, onBack) {
@@ -74,9 +75,9 @@ fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: (
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Segmented(
-                options = Span.entries.map { it.label },
-                selectedIndex = span.ordinal,
-                onSelect = { span = Span.entries[it] },
+                options = spans.map { it.label },
+                selectedIndex = spans.indexOf(span),
+                onSelect = { span = spans[it] },
             )
             if (span == Span.DAY) {
                 DayTimeline(kind, refresh = s)
@@ -103,12 +104,16 @@ fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: (
                 )
                 Said(
                     listOfNotNull(
-                        "Each dot is a night. Touch the chart to read one.",
+                        "Each dot is a ${kind.noun}. Touch the chart to read one.",
                         "The line is the average of the last 7 days.".takeIf { trends.weekly(shown).size > 1 },
-                        "The grey band is where most of your nights lie.".takeIf { usual != null && trends.spread != null },
+                        "The grey band is where most of your ${kind.noun}s lie.".takeIf { usual != null && trends.spread != null },
                     ).joinToString(" ")
                 )
                 InThisStretch(kind, shown)
+            }
+            if (kind == VitalKind.READINESS) {
+                val on = (picked ?: latest).day.toString()
+                ReadinessDetails(s.readiness[on], on, shown.mapNotNull { s.readiness[it.day.toString()] })
             }
 
             Rule("compared")
@@ -145,7 +150,7 @@ private fun comingUp(t: Trends): String? = when {
 private fun LastNight(kind: VitalKind, night: Night, isLatest: Boolean, usual: Double?) {
     val colors = Obs.colors
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        ObsTag(if (isLatest) "latest night · ${night.day}" else "night to ${night.day}")
+        ObsTag(if (isLatest) "latest ${kind.noun} · ${night.day}" else if (kind.hasDay) "night to ${night.day}" else "${night.day}")
         Row(verticalAlignment = Alignment.Bottom) {
             Text(fmt(night.value, kind.decimals), fontFamily = Obs.mono, fontSize = 40.sp, fontWeight = FontWeight.Medium, color = colors.ink)
             Spacer(Modifier.width(6.dp))
@@ -156,7 +161,7 @@ private fun LastNight(kind: VitalKind, night: Night, isLatest: Boolean, usual: D
             val small = if (kind.decimals > 0) 0.05 else 0.5
             Text(
                 if (abs(off) < small) "exactly your usual, ${fmt(usual, kind.decimals)}"
-                else "${fmt(abs(off), kind.decimals)} ${kind.unit} ${if (off > 0) "above" else "below"} your usual ${fmt(usual, kind.decimals)}",
+                else "${kind.said(fmt(abs(off), kind.decimals))} ${if (off > 0) "above" else "below"} your usual ${fmt(usual, kind.decimals)}",
                 fontFamily = Obs.prose, fontSize = 14.sp,
                 color = colors.tone(off / usual * 100, kind.goodWhenPositive).let { if (it == colors.chart) colors.ink2 else it },
             )
@@ -170,10 +175,10 @@ private fun InThisStretch(kind: VitalKind, nights: List<Night>) {
     val low = nights.minBy { it.value }
     val high = nights.maxBy { it.value }
     Column(Modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ObsStat("average", "${fmt(nights.map { it.value }.average(), kind.decimals.coerceAtLeast(1))} ${kind.unit}")
+        ObsStat("average", kind.said(fmt(nights.map { it.value }.average(), kind.decimals.coerceAtLeast(1))))
         ObsStat("highest", "${fmt(high.value, kind.decimals)}  ${high.day}")
         ObsStat("lowest", "${fmt(low.value, kind.decimals)}  ${low.day}")
-        ObsStat("nights", "${nights.size}")
+        ObsStat("${kind.noun}s", "${nights.size}")
     }
 }
 
@@ -190,14 +195,14 @@ private fun VersusRow(kind: VitalKind, v: Versus) {
                 Modifier.weight(1f), fontFamily = Obs.mono, fontSize = 18.sp, fontWeight = FontWeight.Medium, color = colors.ink,
             )
             // A temperature in percent means nothing: 0.3 degrees is the news, not 0.9%.
-            val percent = v.percent?.takeIf { kind != VitalKind.TEMP }
+            val percent = v.percent?.takeIf { kind != VitalKind.TEMP && kind != VitalKind.READINESS }
             Text(
-                "$sign${fmt(abs(v.change), decimals)} ${kind.unit}" + (percent?.let { " · $sign${fmt(abs(it))}%" } ?: ""),
+                kind.said("$sign${fmt(abs(v.change), decimals)}") + (percent?.let { " · $sign${fmt(abs(it))}%" } ?: ""),
                 fontFamily = Obs.mono, fontSize = 13.sp,
-                color = colors.tone(percent, kind.goodWhenPositive, threshold = 5.0),
+                color = colors.tone(if (kind == VitalKind.READINESS) v.percent else percent, kind.goodWhenPositive, threshold = 5.0),
             )
         }
-        Text("${v.beforeNights} nights, then ${v.nowNights}", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
+        Text("${v.beforeNights} ${kind.noun}s, then ${v.nowNights}", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
     }
 }
 

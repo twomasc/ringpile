@@ -1,5 +1,6 @@
 package md.thomas.openoura.ui
 
+import md.thomas.openoura.data.MoveBook
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ fun TodayCard(
     day: String,
     onSleep: () -> Unit,
     onActivity: () -> Unit,
+    moves: MoveBook = MoveBook(),
     modifier: Modifier = Modifier,
 ) {
     val colors = Obs.colors
@@ -106,7 +108,7 @@ fun TodayCard(
             // The longest ones, in the order they came.
             if (sessions.isEmpty()) {
                 val spells = s.activitySpells[day].orEmpty()
-                for (w in spells.sortedByDescending { it.minutes }.take(3).sortedBy { it.start }) SessionRow(w.label, w.minutes, w.start)
+                for (w in spells.sortedByDescending { it.minutes }.take(3).sortedBy { it.start }) SessionRow(moves.of(day, w)?.label ?: w.label, w.minutes, w.start)
             }
         }
     }

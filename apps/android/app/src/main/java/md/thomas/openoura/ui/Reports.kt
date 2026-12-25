@@ -1,5 +1,10 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
+import md.thomas.openoura.data.ActivitySpell
+import md.thomas.openoura.data.Move
+import md.thomas.openoura.data.MoveBook
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -88,6 +93,8 @@ fun DayReportScreen(
     s: Summary,
     day: String,
     startOnSleep: Boolean,
+    moves: MoveBook,
+    onSay: (ActivitySpell, Move?) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -121,7 +128,7 @@ fun DayReportScreen(
                     item { SleepReport(s, night) }
                 }
             } else {
-                item { ActivityReport(s, day) }
+                item { ActivityReport(s, day, moves, onSay) }
             }
         }
     }
@@ -260,8 +267,32 @@ private fun StageLegend() {
     }
 }
 
+/** A spell that opens to the question of what it was. */
 @Composable
-fun ActivityReport(s: Summary, day: String, modifier: Modifier = Modifier) {
+private fun SpellRow(spell: ActivitySpell, move: Move?, onSay: (Move?) -> Unit) {
+    var open by remember(spell.start) { mutableStateOf(false) }
+    Column {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClickLabel = "say what it was") { open = !open },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SessionRow(move?.label ?: spell.label, spell.minutes, spell.start, Modifier.weight(1f))
+            Chevron(open)
+        }
+        if (open) Segmented(
+            options = Move.entries.map { it.label },
+            selectedIndex = move?.ordinal ?: -1,
+            // The chosen one again takes the answer back.
+            onSelect = { onSay(Move.entries[it].takeIf { m -> m != move }) },
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+    }
+}
+
+@Composable
+fun ActivityReport(s: Summary, day: String, moves: MoveBook, onSay: (ActivitySpell, Move?) -> Unit, modifier: Modifier = Modifier) {
     val colors = Obs.colors
     val daily = s.activityDaily[day]
     val timeline = remember(s, day) { s.wakingActivityTimeline(day) }
@@ -298,10 +329,10 @@ fun ActivityReport(s: Summary, day: String, modifier: Modifier = Modifier) {
         val spells = s.activitySpells[day].orEmpty()
         if (spells.isNotEmpty()) {
             Rule("on the move")
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (w in spells) SessionRow(w.label, w.minutes, w.start)
+            Column {
+                for (w in spells) SpellRow(w, moves.of(day, w)) { onSay(w, it) }
             }
-            EmptyNote("Ten minutes or more at the effort of a brisk walk, or harder. The app sees how hard you moved, not what you did.")
+            EmptyNote("Ten minutes or more at the effort of a brisk walk, or harder. Tap one to say what it was: your answers are what the app can learn to tell them apart from.")
         }
 
         if (sessions.isNotEmpty()) {

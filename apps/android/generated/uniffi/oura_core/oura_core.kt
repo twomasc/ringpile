@@ -826,6 +826,8 @@ internal open class UniffiVTableCallbackInterfaceSyncProgressListener(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -864,6 +866,8 @@ internal interface UniffiLib : Library {
     ): Long
     fun uniffi_oura_core_fn_method_ringsession_push_frame(`ptr`: Pointer,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_oura_core_fn_method_ringsession_ring_features(`ptr`: Pointer,`changes`: RustBuffer.ByValue,
+    ): Long
     fun uniffi_oura_core_fn_method_ringsession_sync(`ptr`: Pointer,`dbPath`: RustBuffer.ByValue,`keyHex`: RustBuffer.ByValue,`progress`: Long,
     ): Long
     fun uniffi_oura_core_fn_init_callback_vtable_blewriter(`vtable`: UniffiVTableCallbackInterfaceBleWriter,
@@ -1046,6 +1050,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_oura_core_checksum_method_ringsession_push_frame(
     ): Short
+    fun uniffi_oura_core_checksum_method_ringsession_ring_features(
+    ): Short
     fun uniffi_oura_core_checksum_method_ringsession_sync(
     ): Short
     fun uniffi_oura_core_checksum_constructor_ringsession_new(
@@ -1125,6 +1131,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_oura_core_checksum_method_ringsession_push_frame() != 19557.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_oura_core_checksum_method_ringsession_ring_features() != 36002.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_oura_core_checksum_method_ringsession_sync() != 10321.toShort()) {
@@ -1228,6 +1237,29 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
  * @suppress
  * */
 object NoPointer
+
+/**
+ * @suppress
+ */
+public object FfiConverterUByte: FfiConverter<UByte, Byte> {
+    override fun lift(value: Byte): UByte {
+        return value.toUByte()
+    }
+
+    override fun read(buf: ByteBuffer): UByte {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: UByte): Byte {
+        return value.toByte()
+    }
+
+    override fun allocationSize(value: UByte) = 1UL
+
+    override fun write(value: UByte, buf: ByteBuffer) {
+        buf.put(value.toByte())
+    }
+}
 
 /**
  * @suppress
@@ -1683,6 +1715,13 @@ public interface RingSessionInterface {
     fun `pushFrame`(`data`: kotlin.ByteArray)
     
     /**
+     * Switch some of the ring's own measurements on or off and read back all of them, on a link
+     * [`sync`](Self::sync) has just authenticated. A change the ring refuses is not an error:
+     * what it says afterwards is the answer. Takes a second or two per question.
+     */
+    suspend fun `ringFeatures`(`changes`: List<FeatureChange>): List<RingFeature>
+    
+    /**
      * Authenticate, set up the app stream, and drain history events into the DB at
      * `db_path`. `key_hex` is the 32-char ring auth key. `progress` receives stage
      * changes and per-batch drain progress. Returns the sync counts.
@@ -1912,6 +1951,32 @@ open class RingSession: Disposable, AutoCloseable, RingSessionInterface {
 
     
     /**
+     * Switch some of the ring's own measurements on or off and read back all of them, on a link
+     * [`sync`](Self::sync) has just authenticated. A change the ring refuses is not an error:
+     * what it says afterwards is the answer. Takes a second or two per question.
+     */
+    @Throws(SyncException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `ringFeatures`(`changes`: List<FeatureChange>) : List<RingFeature> {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_oura_core_fn_method_ringsession_ring_features(
+                thisPtr,
+                FfiConverterSequenceTypeFeatureChange.lower(`changes`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_oura_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_oura_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_oura_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeRingFeature.lift(it) },
+        // Error FFI converter
+        SyncException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Authenticate, set up the app stream, and drain history events into the DB at
      * `db_path`. `key_hex` is the 32-char ring auth key. `progress` receives stage
      * changes and per-batch drain progress. Returns the sync counts.
@@ -2013,6 +2078,41 @@ public object FfiConverterTypeClockChange: FfiConverterRustBuffer<ClockChange> {
 
 
 /**
+ * One of the ring's measurements to switch, by its id in `CAPTURE_FEATURES`.
+ */
+data class FeatureChange (
+    var `id`: kotlin.UByte, 
+    var `on`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeatureChange: FfiConverterRustBuffer<FeatureChange> {
+    override fun read(buf: ByteBuffer): FeatureChange {
+        return FeatureChange(
+            FfiConverterUByte.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FeatureChange) = (
+            FfiConverterUByte.allocationSize(value.`id`) +
+            FfiConverterBoolean.allocationSize(value.`on`)
+    )
+
+    override fun write(value: FeatureChange, buf: ByteBuffer) {
+            FfiConverterUByte.write(value.`id`, buf)
+            FfiConverterBoolean.write(value.`on`, buf)
+    }
+}
+
+
+
+/**
  * What a successful [`RingSession::pair`] installed.
  *
  * `key_hex` is the ONLY copy of the ring's auth key: the ring stores it but never
@@ -2054,6 +2154,42 @@ public object FfiConverterTypePairReport: FfiConverterRustBuffer<PairReport> {
             FfiConverterString.write(value.`serial`, buf)
             FfiConverterString.write(value.`keyHex`, buf)
             FfiConverterBoolean.write(value.`minted`, buf)
+    }
+}
+
+
+
+/**
+ * What the ring says of one: 0 off, 1 on by itself, others while something asks for it.
+ * `None` when it did not answer.
+ */
+data class RingFeature (
+    var `id`: kotlin.UByte, 
+    var `mode`: kotlin.UByte?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRingFeature: FfiConverterRustBuffer<RingFeature> {
+    override fun read(buf: ByteBuffer): RingFeature {
+        return RingFeature(
+            FfiConverterUByte.read(buf),
+            FfiConverterOptionalUByte.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RingFeature) = (
+            FfiConverterUByte.allocationSize(value.`id`) +
+            FfiConverterOptionalUByte.allocationSize(value.`mode`)
+    )
+
+    override fun write(value: RingFeature, buf: ByteBuffer) {
+            FfiConverterUByte.write(value.`id`, buf)
+            FfiConverterOptionalUByte.write(value.`mode`, buf)
     }
 }
 
@@ -2435,6 +2571,38 @@ public object FfiConverterTypeSyncProgressListener: FfiConverterCallbackInterfac
 /**
  * @suppress
  */
+public object FfiConverterOptionalUByte: FfiConverterRustBuffer<kotlin.UByte?> {
+    override fun read(buf: ByteBuffer): kotlin.UByte? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUByte.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UByte?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUByte.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UByte?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUByte.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
     override fun read(buf: ByteBuffer): kotlin.String? {
         if (buf.get().toInt() == 0) {
@@ -2541,6 +2709,62 @@ public object FfiConverterSequenceTypeClockChange: FfiConverterRustBuffer<List<C
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeClockChange.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFeatureChange: FfiConverterRustBuffer<List<FeatureChange>> {
+    override fun read(buf: ByteBuffer): List<FeatureChange> {
+        val len = buf.getInt()
+        return List<FeatureChange>(len) {
+            FfiConverterTypeFeatureChange.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FeatureChange>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFeatureChange.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FeatureChange>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFeatureChange.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRingFeature: FfiConverterRustBuffer<List<RingFeature>> {
+    override fun read(buf: ByteBuffer): List<RingFeature> {
+        val len = buf.getInt()
+        return List<RingFeature>(len) {
+            FfiConverterTypeRingFeature.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RingFeature>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRingFeature.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RingFeature>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRingFeature.write(it, buf)
         }
     }
 }

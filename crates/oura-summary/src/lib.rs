@@ -13,6 +13,7 @@
 //! `docs/clients.md`.
 
 pub mod hourly_hr;
+pub mod readiness;
 pub mod research_export;
 pub mod ring_time;
 pub mod signals;
@@ -454,6 +455,16 @@ fn sleep_need_s(asleep_by_day: &std::collections::BTreeMap<i64, i32>, day: i64) 
 /// Android's sleep-debt screen works on calendar days, not individual sleep sessions:
 /// a main sleep and a nap ending on the same day both contribute to that day's total.
 /// Build the complete 14-day series here so every client renders the same result.
+/// The sleep owed on one day, over the same two weeks as [`sleep_debt_summary`].
+fn sleep_debt_on(asleep_by_day: &std::collections::BTreeMap<i64, i32>, day: i64) -> Option<f64> {
+    use oura_analysis::ported::sleep_debt::{sleep_debt, SleepDebtConfig};
+    let days = (day - (SLEEP_DEBT_DAYS - 1)..=day).rev();
+    let actual: Vec<i32> = days.clone().map(|d| asleep_by_day.get(&d).copied().unwrap_or(0)).collect();
+    let need: Vec<i32> = days.map(|d| sleep_need_s(asleep_by_day, d)).collect();
+    let debt = sleep_debt(&actual, &need, &SleepDebtConfig::default());
+    debt.valid.then(|| (debt.debt_s as f64 / 60.0).round())
+}
+
 fn sleep_debt_summary(asleep_by_day: &std::collections::BTreeMap<i64, i32>) -> Value {
     use oura_analysis::ported::sleep_debt::{sleep_debt, SleepDebtConfig};
 
@@ -2567,6 +2578,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
     // and undated/ambiguous windows are excluded, and fewer than MIN_BASELINE_NIGHTS
     // prior observations yields `None` so `score_night` explicitly renormalizes without
     // self-inclusion or future-data leakage.
+    let mut mornings: std::collections::BTreeMap<i64, readiness::Morning> = Default::default();
     let mut prior_main_rhr: Vec<(f64, f64)> = Vec::new();
     let mut prior_main_hrv: Vec<(f64, f64)> = Vec::new();
     for nt in &nights {
@@ -2777,6 +2789,14 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         night_json["stages_t0_unix"] = json!(stages_t0_unix);
         nights_json.push(night_json);
         if is_main_sleep {
+            let day = (end_unix as i64 + offset_seconds(zone.at(end_unix))).div_euclid(86_400);
+            mornings.insert(day, readiness::Morning {
+                day,
+                hrv_ms: raw_mean_hrv,
+                lowest_hr: raw_lowest_hr,
+                skin_temp: nightly_skin_temp(&nt.temp),
+                ..Default::default()
+            });
             if let Some(lowest) = raw_lowest_hr {
                 prior_main_rhr.push((end_unix, lowest));
             }
@@ -2929,6 +2949,25 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         })
         .collect::<serde_json::Map<_, _>>()
         .into();
+    let ymd = |day: i64| {
+        let (y, m, d) = civil(day);
+        format!("{y:04}-{m:02}-{d:02}")
+    };
+    let mornings: Vec<readiness::Morning> = mornings
+        .into_values()
+        .map(|m| readiness::Morning {
+            asleep_min: asleep_by_day.get(&m.day).map(|&s| s as f64 / 60.0),
+            need_min: sleep_need_s(&asleep_by_day, m.day) as f64 / 60.0,
+            debt_min: sleep_debt_on(&asleep_by_day, m.day),
+            active_min: effort.get(&ymd(m.day - 1)).map(|e| e.0 as f64),
+            ..m
+        })
+        .collect();
+    let readiness_days: serde_json::Map<String, Value> = mornings
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| Some((ymd(m.day), readiness::readiness(m, &mornings[..i])?)))
+        .collect();
     let mut activity_spells: serde_json::Map<String, Value> = Default::default();
     for spell in spells::spells(&met_abs) {
         let (y, mo, dd) = civil(spell.start.div_euclid(1440));
@@ -3046,6 +3085,22 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
     let mut allc: std::collections::BTreeMap<&str, i64> = Default::default();
     for (_ds, tag, _j, _) in &events {
         *allc.entry(name_of(*tag)).or_insert(0) += 1;
+    }
+    // When each of the measurements that can be switched last sent something, by its id in the
+    // ring. Rings differ in what they say they do; what has arrived is the same for all.
+    let mut feature_last: std::collections::BTreeMap<&str, f64> = Default::default();
+    for (ds, tag, _, cu) in &events {
+        let id = match name_of(*tag) {
+            "real_step_event_feature_1" => "11",
+            "ehr_trace_event" => "3",
+            "spo2_r_pi_event" | "spo2_event" => "4",
+            _ => continue,
+        };
+        if is_dated(*ds, *cu) {
+            let unix = unix_s_at(*ds, *cu);
+            let last = feature_last.entry(id).or_insert(unix);
+            *last = last.max(unix);
+        }
     }
     let mut allv: Vec<(&str, i64)> = allc.into_iter().collect();
     allv.sort_by_key(|b| std::cmp::Reverse(b.1));
@@ -3238,6 +3293,8 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         "activity": activity,
         "activity_profile": activity_profile,
         "activity_spells": activity_spells,
+        "readiness": readiness_days,
+        "feature_last": feature_last,
         "activity_daily": activity_daily,
         "vitals": {
             "hrv": trend(&hrv_stat),

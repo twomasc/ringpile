@@ -150,6 +150,7 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
                 VitalKind.HRV -> "Averages of five minutes each. The ring measures HRV while you rest or sleep, so most of the day is empty."
                 VitalKind.TEMP -> "Skin temperature is only measured reliably while you sleep."
                 VitalKind.OXYGEN -> "Blood oxygen is measured while you sleep."
+                VitalKind.READINESS -> ""
             }
         )
     }

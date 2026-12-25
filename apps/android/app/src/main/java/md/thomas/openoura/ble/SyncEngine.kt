@@ -1,6 +1,7 @@
 package md.thomas.openoura.ble
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -10,16 +11,20 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import md.thomas.openoura.data.Beat
 import md.thomas.openoura.data.Sample
 import md.thomas.openoura.diag.Diagnostics.log
 import md.thomas.openoura.store.DB
+import md.thomas.openoura.store.FeatureStore
 import md.thomas.openoura.store.Prefs
 import md.thomas.openoura.store.RingKeyStore
 import md.thomas.openoura.store.isValidRingKey
 import md.thomas.openoura.store.secretFingerprint
 import uniffi.oura_core.BleWriter
+import uniffi.oura_core.FeatureChange
 import uniffi.oura_core.HeartbeatListener
 import uniffi.oura_core.RingSession
 import uniffi.oura_core.SyncProgressListener
@@ -132,6 +137,27 @@ class SyncEngine(private val context: Context) {
             val minutes = (s / 60.0).roundToInt()
             if (minutes < 60) return "$minutes min"
             return "%.1f h".format(minutes / 60.0)
+        }
+    }
+
+    /**
+     * Tell the ring what to measure and hear what it does. The nights are already on the phone
+     * here, so nothing that goes wrong with this is a failed sync.
+     */
+    private suspend fun applyFeatures(session: RingSession) {
+        val now = System.currentTimeMillis()
+        if (!FeatureStore.due(context, now)) return
+        val wishes = FeatureStore.wishes(context)
+        try {
+            val found = withContext(Dispatchers.IO) {
+                withTimeout(30_000) { session.ringFeatures(wishes.map { (f, on) -> FeatureChange(f.id.toUByte(), on) }) }
+            }
+            FeatureStore.heard(context, wishes, found.associate { it.id.toInt() to it.mode?.toInt() }, now)
+            log("sync", "the ring measures " + found.joinToString { "${it.id}=${it.mode ?: "?"}" } + ", asked for $wishes")
+        } catch (e: Exception) {
+            // Out of time is not the sync being cancelled; that one has to go on up.
+            if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            log("sync", "the ring was not asked what it measures: ${said(e)}")
         }
     }
 
@@ -323,6 +349,7 @@ class SyncEngine(private val context: Context) {
                         "OK, serial=${report.serial} inserted=${report.inserted} " +
                             "events=${report.eventsSynced} cursor=${report.nextCursor}"
                     )
+                    applyFeatures(session)
                     onStatus("synced, ${report.inserted} new events from ${report.serial}")
                     return@coroutineScope report
                 } catch (e: Throwable) {

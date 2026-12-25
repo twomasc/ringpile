@@ -51,6 +51,8 @@ What that means for you:
 - **Backup to one file** in Google Drive or wherever you keep files, with a password if you want one.
 - **Every night on its own clock**, so a trip across time zones does not move old nights.
 - **A quiet morning message** and a low-battery warning, if you turn them on.
+- **Readiness each morning**, 0 to 100, from your HRV, lowest pulse, temperature, sleep, sleep debt and yesterday's activity
+  against your own last 30 nights. It is this app's own recipe, not Oura's score, and it shows what it is made of.
 - **Steps and spells on the move.** An estimate of your steps, and every stretch of ten minutes or more at a brisk walk or
   harder. The ring does not say how many steps you took or what you were doing, so the app does not claim to know.
 - **Light or dark**, whatever the phone is set to, with outlines and text checked against the WCAG contrast limits.

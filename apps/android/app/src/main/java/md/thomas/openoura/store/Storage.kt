@@ -2,6 +2,7 @@ package md.thomas.openoura.store
 
 import android.content.Context
 import android.content.SharedPreferences
+import md.thomas.openoura.data.BreathBook
 import md.thomas.openoura.data.Profile
 import md.thomas.openoura.data.Summary
 import md.thomas.openoura.data.SummaryJson
@@ -203,6 +204,24 @@ object ProfileStore {
         val tmp = File(context.filesDir, "$FILE.tmp")
         tmp.writeText(SummaryJson.encodeToString(Profile.serializer(), profile))
         tmp.renameTo(f)
+    }
+}
+
+/** The breathing exercise's choices and sessions. In the backup, like the profile. */
+object BreathStore {
+    const val FILE = "breathing.json"
+
+    fun load(context: Context): BreathBook = try {
+        val f = File(context.filesDir, FILE)
+        if (f.exists()) SummaryJson.decodeFromString(BreathBook.serializer(), f.readText()) else BreathBook()
+    } catch (_: Exception) {
+        BreathBook()
+    }
+
+    fun save(context: Context, book: BreathBook) {
+        val tmp = File(context.filesDir, "$FILE.tmp")
+        tmp.writeText(SummaryJson.encodeToString(BreathBook.serializer(), book))
+        tmp.renameTo(File(context.filesDir, FILE))
     }
 }
 

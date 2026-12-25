@@ -7,10 +7,11 @@ Bluetooth, and keeps everything on the phone. No account, no subscription, no se
 internet permission.
 
 <p align="center">
-  <img src="docs/screenshots/android/home.png" width="24%" alt="The front page: pulse now, last night and activity" />
-  <img src="docs/screenshots/android/day.png" width="24%" alt="A day of pulse on a timeline that zooms to an hour" />
-  <img src="docs/screenshots/android/hrv.png" width="24%" alt="Nightly HRV over 90 days, with the weekly average" />
-  <img src="docs/screenshots/android/ring.png" width="24%" alt="The ring's page: battery, last sync and one button" />
+  <img src="docs/screenshots/android/home.png" width="19%" alt="The front page: pulse now, last night and activity" />
+  <img src="docs/screenshots/android/day.png" width="19%" alt="A day of pulse on a timeline that zooms to an hour" />
+  <img src="docs/screenshots/android/hrv.png" width="19%" alt="Nightly HRV over 90 days, with the weekly average" />
+  <img src="docs/screenshots/android/breathing.png" width="19%" alt="The breathing exercise, with the pulse drawn over the breath" />
+  <img src="docs/screenshots/android/ring.png" width="19%" alt="The ring's page: battery, last sync and one button" />
 </p>
 
 <p align="center"><sub>Android · made-up demo data, nobody's real nights</sub></p>
@@ -42,6 +43,8 @@ What that means for you:
   key is on the phone before the ring sees it.
 - **Sync by itself**, with the app closed and the screen off, when the ring comes near.
 - **Your pulse now.** One button, and the ring sends every heartbeat live for a minute.
+- **A breathing exercise.** Set the seconds for in, hold, out and hold, follow the circle, and see your pulse ride on your
+  breath. Pulse and HRV are measured for a minute before and a minute after, and kept so you can compare sessions.
 - **A day, down to the last hour.** Pulse, HRV, skin temperature and blood oxygen on a timeline you can drag and pinch.
 - **HRV over time.** The average of the whole night, every night: the weekly line, your usual range, this week
   against the last, 30 days against the 30 before and against a year ago, by month and by weekday.

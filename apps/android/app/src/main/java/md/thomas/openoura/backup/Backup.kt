@@ -17,6 +17,7 @@ import md.thomas.openoura.ble.SyncEngine
 import md.thomas.openoura.data.SummaryJson
 import md.thomas.openoura.diag.Diagnostics.log
 import md.thomas.openoura.store.Crypto
+import md.thomas.openoura.store.BreathStore
 import md.thomas.openoura.store.DB
 import md.thomas.openoura.store.Prefs
 import md.thomas.openoura.store.RingKeyStore
@@ -53,7 +54,7 @@ object Backup {
     private const val EVERY_MS = 20L * 3_600_000
 
     private const val ABOUT = "about.json"
-    private val SIDECARS = listOf("profile.json", "feature_modes.json", "bedtime_overrides.json")
+    private val SIDECARS = listOf(BreathStore.FILE, "profile.json", "feature_modes.json", "bedtime_overrides.json")
 
     const val MIME = "application/zip"
     const val FILE_NAME = "ringpile-backup.zip"

@@ -151,6 +151,7 @@ which is why Oura's own app has no per-night HRV trend either.
 The fork changes the Android app and the shared core, not the other two clients. Not on web or iOS:
 
 - **Live pulse** (`RingSession.live_heart_rate` in `oura-core`, `ui/PulseCard.kt`).
+- **A breathing exercise** with pulse and HRV live, before and after (`data/Breath.kt`, `ui/BreathScreen.kt`). Its RMSSD is worked out in Kotlin from the live beats, leaving out misread and lost ones.
 - **A timeline of single measurements that zooms to an hour** (`oura_summary::signals`, exported as `signals_json`; `ui/DayTimeline.kt`).
 - **Comparisons of a nightly number over time** (`data/Trends.kt`, `ui/TrendScreen.kt`): week, month, a year ago, by month and by weekday.
 - **Backup to a file the user picks**, sync when the ring comes near, and nights on the clock the wearer had (`phone_summary_json`).

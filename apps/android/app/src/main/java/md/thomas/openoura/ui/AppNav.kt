@@ -37,6 +37,7 @@ sealed interface Route {
     data class DayReport(val day: String, val sleep: Boolean) : Route
     data object AllDays : Route
     data object Sync : Route
+    data object Breathe : Route
     data object Profile : Route
     data object SleepDebt : Route
     data class Vital(val kind: VitalKind, val day: Boolean = false) : Route
@@ -48,6 +49,7 @@ sealed interface Route {
         is DayReport -> "day $day $sleep"
         AllDays -> "days"
         Sync -> "sync"
+        Breathe -> "breathe"
         Profile -> "profile"
         SleepDebt -> "debt"
         is Vital -> "vital ${kind.name}" + if (day) " day" else ""
@@ -61,6 +63,7 @@ sealed interface Route {
                 "day" -> DayReport(parts[1], parts[2].toBoolean())
                 "days" -> AllDays
                 "sync" -> Sync
+                "breathe" -> Breathe
                 "profile" -> Profile
                 "debt" -> SleepDebt
                 "vital" -> Vital(VitalKind.valueOf(parts[1]), parts.getOrNull(2) == "day")
@@ -144,6 +147,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             onOpenSleepDebt = { go(Route.SleepDebt) },
             onOpenVital = { go(Route.Vital(it)) },
             onOpenPulse = { go(Route.Vital(VitalKind.HEART_RATE, day = true)) },
+            onBreathe = { go(Route.Breathe) },
             pulse = ring.pulse,
             onMeasure = ring::measurePulse,
             onStopMeasuring = ring::stopPulse,
@@ -178,6 +182,8 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             startOnDay = r.day,
             onBack = ::back,
         )
+
+        Route.Breathe -> BreathScreen(ring, ::back)
 
         Route.Sync -> SyncScreen(
             ring = ring,

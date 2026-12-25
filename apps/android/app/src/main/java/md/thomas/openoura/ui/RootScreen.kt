@@ -47,6 +47,7 @@ fun RootScreen(
     onOpenSleepDebt: () -> Unit,
     onOpenVital: (VitalKind) -> Unit,
     onOpenPulse: () -> Unit,
+    onBreathe: () -> Unit,
     pulse: LivePulse?,
     onMeasure: () -> Unit,
     onStopMeasuring: () -> Unit,
@@ -103,7 +104,7 @@ fun RootScreen(
             }
         }
 
-        item { PulseCard(pulse, refresh = s, onMeasure, onStopMeasuring, onOpenPulse) }
+        item { PulseCard(pulse, refresh = s, onMeasure, onStopMeasuring, onOpenPulse, onBreathe) }
 
         s.digest?.takeIf { it.isNotBlank() }?.let { digest ->
             item { Text(digest, fontFamily = Obs.prose, fontSize = 16.sp, color = colors.ink) }

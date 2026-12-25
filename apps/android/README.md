@@ -136,6 +136,7 @@ A build of the `lite` flavor for daily use, without the torch models: `dk.rph.op
 - **Background sync**: `ble/RingWatch.kt` waits for the ring with the app closed and the screen off;
   `ble/Companion.kt` is what lets that sync run to its end; every three hours as a fallback.
 - **Live pulse** (`ble/LivePulse.kt`, `ui/PulseCard.kt`) and **a timeline that zooms to an hour** (`data/Timeline.kt`, `ui/DayTimeline.kt`).
+- **Breathing** (`data/Breath.kt`, `ble/BreathRun.kt`, `ui/BreathScreen.kt`): kept in `breathing.json`, which is in the backup.
 - **Trends** (`data/Trends.kt`, `ui/TrendScreen.kt`): a nightly number week against week, month against month,
   a year ago, by month and by weekday, on a real calendar where a missing night is a gap.
 - **Backup** to one file, sealed with a password if wanted, anywhere Android's file picker reaches (`backup/`).

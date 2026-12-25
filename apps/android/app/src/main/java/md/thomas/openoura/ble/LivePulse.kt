@@ -1,5 +1,6 @@
 package md.thomas.openoura.ble
 
+import md.thomas.openoura.data.Beat
 import md.thomas.openoura.data.Sample
 
 /** A pulse being measured while someone watches. */
@@ -7,6 +8,8 @@ data class LivePulse(
     val phase: Phase,
     /** Every heartbeat so far, as beats a minute. */
     val beats: List<Sample> = emptyList(),
+    /** The same heartbeats with the exact time between them: what HRV is made of. */
+    val rhythm: List<Beat> = emptyList(),
     /** Why it did not work, in plain words. */
     val problem: String? = null,
 ) {

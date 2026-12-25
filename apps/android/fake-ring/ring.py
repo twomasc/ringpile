@@ -1,8 +1,8 @@
 """A pretend Oura Ring 4 for the emulator. Same manners as the notes in open_oura's docs/factory-reset.md:
 fresh from a reset it bonds with anyone and takes a key; once it holds one it hangs up on a phone that
 is not bonded, and bonds with nobody new. Commands, one per line, in ./cmd:
-  adv on|off     lose-answer (next key: take it, then drop the link)     battery N     state"""
-import asyncio, json, math, os, struct, sys, time, logging
+  adv on|off     lose-answer (next key: take it, then drop the link)     battery N     drop (the link)     state"""
+import asyncio, json, math, os, random, struct, sys, time, logging
 from bumble.device import Device, AdvertisingData, AdvertisingType
 from bumble.transport import open_transport_or_link
 from bumble.gatt import Service, Characteristic, CharacteristicValue
@@ -81,7 +81,7 @@ async def main():
             say("*** live pulse on"); n = 0
             await asyncio.sleep(3)
             while S["live"] and conn.handle in dev.connections:
-                n += 1; ibi = int(900 + 90 * math.sin(n / 3))
+                n += 1; ibi = int(900 + 70 * math.sin(time.time() * 2 * math.pi / 10) + random.gauss(0, 12))  # rises and falls with ten-second breaths
                 await send(conn, b"\x2f\x0f\x28\x02\x01\x02\0\0" + bytes([ibi & 255, 0x10 | ibi >> 8]) + b"\0\0\0\0\x42\x0c\x7f")
                 await asyncio.sleep(ibi / 1000)
             say("*** live pulse off after", n, "beats")
@@ -98,7 +98,7 @@ async def main():
                 scan_response_data=bytes(AdvertisingData([(AdvertisingData.COMPLETE_LOCAL_NAME, b"Oura Ring 4")])))
         def on_connection(conn):
             say("=== connected", conn.peer_address)
-            conn.on("disconnection", lambda r: (say("=== disconnected", hex(r)), keep(), asyncio.ensure_future(advertise())))
+            conn.on("disconnection", lambda r: (say("=== disconnected", hex(r)), S.update(live=False), keep(), asyncio.ensure_future(advertise())))
             conn.on("pairing", lambda *a: say("*** bonded")); conn.on("pairing_failure", lambda *a: say("*** bonding failed", a))
             conn.on("connection_encryption_change", lambda: say("*** encrypted", conn.is_encrypted))
             async def stranger():
@@ -118,6 +118,8 @@ async def main():
                     S["adv"] = w[1] == "on"
                     if not S["adv"]: await dev.stop_advertising()
                     elif not dev.is_advertising: await advertise()
+                if w[0] == "drop":
+                    for c in list(dev.connections.values()): await c.disconnect(0x15)
                 if w[0] == "lose-answer": S["lose"] = True
                 if w[0] == "battery": S["battery"] = int(w[1]); battery()
                 if w[0] == "state": say({**S, "key": bool(S["key"])}, "events", len(EVENTS), "bonds", os.path.exists(store))

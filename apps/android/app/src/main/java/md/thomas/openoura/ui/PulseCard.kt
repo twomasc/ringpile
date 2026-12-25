@@ -49,6 +49,7 @@ internal fun PulseCard(
     onMeasure: () -> Unit,
     onStop: () -> Unit,
     onOpen: () -> Unit,
+    onBreathe: () -> Unit,
 ) {
     val colors = Obs.colors
     val context = LocalContext.current
@@ -103,6 +104,7 @@ internal fun PulseCard(
             if (pulse.phase != LivePulse.Phase.REACHING) ActionRow("Stop", onStop)
         } else {
             ActionRow("Measure my pulse now", onMeasure)
+            ActionRow("Breathing exercise", onBreathe)
         }
     }
 }

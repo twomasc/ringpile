@@ -7,7 +7,14 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import md.thomas.openoura.data.BreathBook
+import md.thomas.openoura.data.BreathPlan
+import md.thomas.openoura.data.BreathSession
+import md.thomas.openoura.data.Rhythm
+import md.thomas.openoura.store.BreathStore
 import md.thomas.openoura.diag.Diagnostics.log
 import md.thomas.openoura.store.DB
 import md.thomas.openoura.store.Prefs
@@ -52,6 +59,7 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
     /** A restored backup brings its own last sync. */
     fun reread() {
         lastSuccessfulSyncAtMs = Prefs.of(context).getLong(Prefs.LAST_SUCCESSFUL_SYNC_AT, 0L).takeIf { it > 0 }
+        breathBook = BreathStore.load(context)
     }
 
     private fun onWorkInfos(infos: List<WorkInfo>) {
@@ -157,6 +165,91 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
     fun stopPulse() {
         measuring?.stopPulse()
     }
+
+    var breathBook by mutableStateOf(BreathStore.load(app))
+        private set
+
+    fun keepBreathing(book: BreathBook) {
+        breathBook = book
+        BreathStore.save(context, book)
+    }
+
+    /** The breathing session under way, or the one just ended; null when there is none. */
+    var breath by mutableStateOf<BreathRun?>(null)
+        private set
+    private var breathing: Job? = null
+
+    /** Start a session as [breathBook] has it, with the ring [measured] or as a guide alone. */
+    fun startBreathing(measured: Boolean) {
+        breathing?.cancel()
+        val plan = BreathPlan.of(breathBook.pattern, breathBook.minutes, measured)
+        breath = BreathRun(plan, startedAt = if (measured) null else now(), ring = if (measured) LivePulse(LivePulse.Phase.REACHING) else null)
+        breathing = viewModelScope.launch {
+            val ring = if (measured) launch { listen() } else null
+            while (true) {
+                delay(200)
+                val run = breath ?: break
+                if (run.startedAt != null && run.elapsed(now()) >= run.plan.total) break
+            }
+            measuring?.stopPulse()
+            // The session is over for the one breathing, whatever the ring still has to be told.
+            breath?.let(::finish)
+            ring?.join()
+        }
+    }
+
+    /** The ring's beats into [breath], picking up again when the link is lost on the way. */
+    private suspend fun listen() {
+        repeat(4) { attempt ->
+            val before = breath?.beats ?: return
+            val left = breath?.let { it.plan.total - it.elapsed(now()) } ?: return
+            if (breath?.result != null || left <= 1) return
+            val engine = SyncEngine(context).also { measuring = it }
+            try {
+                engine.pulse(seconds = left.toInt() + 60) { ring ->
+                    val run = breath?.takeIf { it.result == null } ?: return@pulse
+                    val beats = before + ring.rhythm.ifEmpty { run.beats.drop(before.size) }
+                    breath = run.copy(ring = ring, beats = beats, startedAt = run.startedAt ?: now().takeIf { beats.size >= 5 })
+                }
+            } finally {
+                measuring = null
+            }
+            // It never began: say why, and leave the choice of what to do.
+            if (breath?.startedAt == null) return
+            delay(1_000L * (attempt + 1))
+        }
+    }
+
+    private fun finish(run: BreathRun) {
+        fun read(stage: BreathPlan.Stage) = run.plan.window(stage).let { w ->
+            Rhythm.read(run.beatsIn(w), w.endInclusive - w.start)
+        }
+        val done = BreathSession(
+            atUnix = (run.startedAt ?: now()).toLong(),
+            pattern = run.plan.pattern,
+            seconds = run.plan.exercise.toInt(),
+            before = if (run.plan.measured) read(BreathPlan.Stage.BEFORE) else null,
+            after = if (run.plan.measured) read(BreathPlan.Stage.AFTER) else null,
+        )
+        breath = run.copy(result = done)
+        if (done.before != null && done.after != null && done.seconds >= BreathSession.LEAST) {
+            keepBreathing(breathBook.copy(sessions = breathBook.sessions + done))
+        }
+    }
+
+    /** End the exercise here and go on to the last minute. */
+    fun skipToLastMinute() {
+        val run = breath ?: return
+        breath = run.copy(plan = run.plan.endedAt(run.elapsed(now())))
+    }
+
+    /** Leave the session, finished or not. The ring is told to go back to measuring by itself. */
+    fun leaveBreathing() {
+        breath = null
+        measuring?.stopPulse()
+    }
+
+    private fun now() = System.currentTimeMillis() / 1000.0
 
     fun resetLocalDatabase() {
         if (SyncEngine.isRunning()) {

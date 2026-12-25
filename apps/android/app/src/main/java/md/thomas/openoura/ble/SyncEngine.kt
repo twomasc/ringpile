@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import md.thomas.openoura.data.Beat
 import md.thomas.openoura.data.Sample
 import md.thomas.openoura.diag.Diagnostics.log
 import md.thomas.openoura.store.DB
@@ -505,10 +506,10 @@ class SyncEngine(private val context: Context) {
     }
 
     /**
-     * Measure the pulse now, for a minute or until [stopPulse]. [onChange] gets every step and
+     * Measure the pulse now, for [seconds] or until [stopPulse]. [onChange] gets every step and
      * every beat. Holds the ring's one link while it lasts, so no sync runs beside it.
      */
-    suspend fun pulse(onChange: (LivePulse) -> Unit) {
+    suspend fun pulse(seconds: Int = LivePulse.SECONDS, onChange: (LivePulse) -> Unit) {
         fun failed(why: String) = onChange(LivePulse(LivePulse.Phase.FAILED, problem = why))
         val key = RingKeyStore.load(context)?.trim()?.takeIf(::isValidRingKey)
             ?: return failed("Connect the ring first.")
@@ -528,29 +529,43 @@ class SyncEngine(private val context: Context) {
                 val writer = RingWriter(t, this)
                 val session = RingSession(writer)
                 live = session
-                val pump = launch(Dispatchers.IO) { t.notifications().consumeEach { session.pushFrame(it) } }
+                var now = LivePulse(LivePulse.Phase.WAITING)
+                var lost = false
+                val pump = launch(Dispatchers.IO) {
+                    try {
+                        t.notifications().consumeEach { session.pushFrame(it) }
+                    } finally {
+                        // The core only waits for the next beat; that none can come, it has to be told.
+                        lost = true
+                        session.cancel("the link is gone")
+                    }
+                }
+                // What was measured before the link went is still good.
+                fun gone() = onChange(now.copy(phase = LivePulse.Phase.FAILED, problem = "The connection to the ring was lost. Try again."))
                 try {
-                    var now = LivePulse(LivePulse.Phase.WAITING)
                     onChange(now)
                     val beats = withContext(Dispatchers.IO) {
-                        session.liveHeartRate(key, LivePulse.SECONDS.toUInt(), object : HeartbeatListener {
+                        session.liveHeartRate(key, seconds.toUInt(), object : HeartbeatListener {
                             override fun onBeat(bpm: UShort, ibiMs: UShort) {
+                                val at = System.currentTimeMillis() / 1000.0
                                 now = LivePulse(
                                     LivePulse.Phase.MEASURING,
-                                    now.beats + Sample(System.currentTimeMillis() / 1000.0, bpm.toDouble()),
+                                    now.beats + Sample(at, bpm.toDouble()),
+                                    now.rhythm + Beat(at, ibiMs.toInt()),
                                 )
                                 onChange(now)
                             }
                         })
                     }
-                    writer.flush() // the last word to the ring: measure by yourself again
-                    log("pulse", "done — $beats beats")
-                    if (beats == 0u) failed("No heartbeat came through. Is the ring on your finger?")
+                    if (!lost) writer.flush() // the last word to the ring: measure by yourself again
+                    log("pulse", "done — $beats beats, link lost: $lost")
+                    if (lost) gone()
+                    else if (beats == 0u) failed("No heartbeat came through. Is the ring on your finger?")
                     else onChange(now.copy(phase = LivePulse.Phase.DONE))
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     log("pulse", "FAILED: ${said(e)}")
-                    failed("The connection to the ring was lost. Try again.")
+                    gone()
                 } finally {
                     live = null
                     pump.cancelAndJoin()

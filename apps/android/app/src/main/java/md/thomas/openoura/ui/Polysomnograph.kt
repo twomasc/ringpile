@@ -294,7 +294,7 @@ private fun gutterValue(lane: Lane, cursorF: Float?): String {
     fun format(x: Double) = if (s.dp > 0) "%.${s.dp}f".format(x) else "${x.roundToInt()}"
     if (cursorF != null) {
         val f = cursorF.toDouble()
-        if (f < s.span[0] || f > s.span[1]) return "—"
+        if (f < s.span[0] || f > s.span[1]) return "-"
         val local = (f - s.span[0]) / max(1e-9, s.span[1] - s.span[0])
         val v = s.v[(local * (s.v.size - 1)).toInt().coerceIn(0, s.v.size - 1)]
         return "${format(v)} ${lane.unit}"

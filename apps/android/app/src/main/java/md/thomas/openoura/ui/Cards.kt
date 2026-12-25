@@ -99,7 +99,15 @@ fun TodayCard(
                 aside = daily?.activeKcal?.let { "${fmt(it)} kcal" },
             )
             if (profile.size > 1) MovementRidge(profile, height = 40.dp)
+            if (daily?.activeMin != null) daily.steps?.let {
+                Text("about ${grouped(it.toLong())} steps", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
+            }
             for (w in sessions.take(2)) SessionRow(w.label, w.durationMin, w.startHM)
+            // The longest ones, in the order they came.
+            if (sessions.isEmpty()) {
+                val spells = s.activitySpells[day].orEmpty()
+                for (w in spells.sortedByDescending { it.minutes }.take(3).sortedBy { it.start }) SessionRow(w.label, w.minutes, w.start)
+            }
         }
     }
 }
@@ -115,9 +123,9 @@ private fun BigLine(value: String, unit: String, aside: String?) {
             unit, Modifier.align(Alignment.Bottom).padding(start = 8.dp, bottom = 3.dp).weight(1f),
             fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2, maxLines = 1,
         )
-        if (aside != null) {
+        Row(Modifier.align(Alignment.Bottom)) {
             Text(
-                aside, Modifier.align(Alignment.Bottom).padding(bottom = 3.dp),
+                listOfNotNull(aside, "›").joinToString(" "), Modifier.padding(bottom = 3.dp),
                 fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2, maxLines = 1,
             )
         }
@@ -142,7 +150,7 @@ fun SleepDebtCard(debt: SleepDebtSummary, onOpen: () -> Unit, modifier: Modifier
         }
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
-                if (debt.valid) fmtMinutes(debt.debtMin) else "—",
+                if (debt.valid) fmtMinutes(debt.debtMin) else "-",
                 fontFamily = Obs.mono,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Medium,
@@ -237,7 +245,7 @@ fun CardioCard(
             fitness?.vo2max?.let { ObsStat("vo₂max, from your profile", "%.1f".format(it)) }
         } else {
             EmptyNote("Calories and fitness need your age, height and weight.")
-            ActionRow("Fill in your profile", onOpenProfile)
+            ActionRow("Fill in your profile", go = true, onClick = onOpenProfile)
         }
     }
 }

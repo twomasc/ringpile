@@ -1,7 +1,14 @@
 package md.thomas.openoura.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -136,13 +143,7 @@ fun RootScreen(
 
         if (days.size > 1) {
             item {
-                Text(
-                    "show all ${days.size} days ›",
-                    modifier = Modifier.clickable(onClick = onOpenAllDays).padding(vertical = 14.dp),
-                    fontFamily = Obs.mono,
-                    fontSize = 13.sp,
-                    color = colors.link,
-                )
+                ActionRow("All ${days.size} days", go = true, onClick = onOpenAllDays)
             }
         }
 
@@ -160,24 +161,14 @@ fun RootScreen(
             }
         }
 
-        s.device?.let { device ->
+        s.clock?.warnings?.takeIf { it.isNotEmpty() }?.let { warnings ->
             item {
                 Column(
                     Modifier.fillMaxWidth().obsCard(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Rule("device & data health")
-                    ObsStat("serial", device.serial ?: "—")
-                    ObsStat("firmware", device.firmware ?: "—")
-                    ObsStat(
-                        "battery",
-                        device.batteryPct?.let { "$it%" } ?: "—",
-                        accent = if ((device.batteryPct ?: 100) < 20) colors.bad else colors.ink,
-                    )
-                    device.syncedUnix?.let { ObsStat("synced", fmtMoment(it)) }
-                    ObsStat("days of data", fmt(device.daysOfData))
-                    ObsStat("nights", device.nights?.toString() ?: "—")
-                    for (warning in s.clock?.warnings.orEmpty()) EmptyNote(warning)
+                    Rule("the ring's clock")
+                    for (warning in warnings) EmptyNote(warning)
                 }
             }
         }
@@ -195,8 +186,8 @@ private fun Welcome(onOpenSync: () -> Unit, onOpenSettings: () -> Unit) {
                 "account, and it has no access to the internet.",
             fontFamily = Obs.prose, fontSize = 14.sp, color = colors.ink2,
         )
-        ActionRow("Connect your ring", onOpenSync)
-        ActionRow("Restore from a backup", onOpenSettings)
+        BigButton("Connect your ring", enabled = true, onClick = onOpenSync)
+        ActionRow("Restore from a backup", go = true, onClick = onOpenSettings)
     }
 }
 
@@ -224,16 +215,10 @@ private fun Header(
                 color = colors.ink,
                 maxLines = 1,
             )
-            Text(
-                "settings",
-                modifier = Modifier.clickable(onClick = onOpenSettings).padding(horizontal = 8.dp, vertical = 14.dp),
-                fontFamily = Obs.mono,
-                fontSize = 12.sp,
-                color = colors.ink2,
-                maxLines = 1,
-            )
             Row(
-                modifier = Modifier.clickable(onClick = onOpenSync).padding(start = 8.dp, top = 14.dp, bottom = 14.dp),
+                modifier = Modifier.align(Alignment.CenterVertically).heightIn(min = 40.dp).clip(RoundedCornerShape(20.dp))
+                    .background(colors.raised).border(1.dp, colors.edge, RoundedCornerShape(20.dp))
+                    .clickable(role = Role.Button, onClickLabel = "open the ring's page", onClick = onOpenSync).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // The status light from iOS's SyncIndicatorButton: ink while busy, green
@@ -243,14 +228,19 @@ private fun Header(
                         when {
                             syncBusy -> colors.ink
                             recentlySynced -> colors.good
-                            else -> colors.rule
+                            else -> colors.edge
                         },
                         CircleShape,
                     )
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("sync", fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2, maxLines = 1)
+                Text("Ring", fontFamily = Obs.prose, fontSize = 14.sp, color = colors.ink, maxLines = 1)
             }
+            Box(
+                Modifier.align(Alignment.CenterVertically).padding(start = 4.dp).size(48.dp).clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onOpenSettings).semantics { contentDescription = "Settings" },
+                contentAlignment = Alignment.Center,
+            ) { Cog() }
         }
         val quiet = lastSyncAtMs != null && System.currentTimeMillis() - lastSyncAtMs > 24 * 3_600_000L
         val note = when {

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -102,7 +103,10 @@ fun VitalCell(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        ObsTag(tag)
+        Row(Modifier.fillMaxWidth()) {
+            ObsTag(tag, Modifier.weight(1f))
+            if (onClick != null) Text("›", Modifier.clearAndSetSemantics { }, fontFamily = Obs.prose, fontSize = 14.sp, color = colors.ink2)
+        }
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 value,
@@ -158,21 +162,21 @@ fun SessionRow(label: String, durationMin: Int, startHM: String, modifier: Modif
 fun actLabel(s: String): String = if (s.isEmpty()) s else s[0].uppercase() + s.substring(1)
 
 /** `12.3` / `47` — the mono number formatting used across the readouts. */
-fun fmt(value: Double?, decimals: Int = 0, placeholder: String = "—"): String {
+fun fmt(value: Double?, decimals: Int = 0, placeholder: String = "-"): String {
     if (value == null || !value.isFinite()) return placeholder
     return if (decimals > 0) "%.${decimals}f".format(value) else "${Math.round(value)}"
 }
 
 /** `7h 54m` from decimal hours. */
 fun fmtHours(hours: Double?): String {
-    if (hours == null || !hours.isFinite() || hours <= 0) return "—"
+    if (hours == null || !hours.isFinite() || hours <= 0) return "-"
     val total = Math.round(hours * 60).toInt()
     return "${total / 60}h ${"%02d".format(total % 60)}m"
 }
 
 /** `2h 06m` / `54m` from minutes, for sleep debt and clinical metrics. */
 fun fmtMinutes(minutes: Double?): String {
-    if (minutes == null || !minutes.isFinite()) return "—"
+    if (minutes == null || !minutes.isFinite()) return "-"
     val total = Math.round(abs(minutes)).toInt()
     val sign = if (minutes < 0) "-" else ""
     return if (total >= 60) "$sign${total / 60}h ${"%02d".format(total % 60)}m" else "$sign${total}m"
@@ -196,10 +200,10 @@ fun fmtAgo(ms: Long): String {
 @Composable
 fun BackLabel(onBack: () -> Unit) {
     Text(
-        "‹ back",
+        "‹ Back",
         modifier = Modifier.clickable(onClick = onBack).padding(vertical = 14.dp),
-        fontFamily = Obs.mono,
-        fontSize = 13.sp,
+        fontFamily = Obs.prose,
+        fontSize = 15.sp,
         color = Obs.colors.ink2,
         maxLines = 1,
     )

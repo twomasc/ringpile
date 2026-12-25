@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,7 +59,7 @@ fun Sheet(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
             Text(
                 title,
                 fontFamily = Obs.serif,
-                fontSize = 20.sp,
+                fontSize = 22.sp,
                 fontWeight = FontWeight.Medium,
                 color = colors.ink,
             )
@@ -124,7 +126,7 @@ fun SleepDebtScreen(debt: SleepDebtSummary, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Text(
-                if (debt.valid) fmtMinutes(debt.debtMin) else "—",
+                if (debt.valid) fmtMinutes(debt.debtMin) else "-",
                 fontFamily = Obs.mono,
                 fontSize = 34.sp,
                 fontWeight = FontWeight.Medium,
@@ -163,7 +165,7 @@ fun SleepDebtScreen(debt: SleepDebtSummary, onBack: () -> Unit) {
             }
             Rule("how it works")
             Text(
-                "Every sleep session is grouped by the morning you woke on — naps included — " +
+                "Every sleep session is grouped by the morning you woke on, naps included, " +
                     "and compared against a nightly need personalised from your own last 90 " +
                     "days (outlier-filtered, clamped to 7–9 h, rounded to 15 minutes). A night " +
                     "never sets its own need. The window is the last ${debt.windowDays} days " +
@@ -226,7 +228,7 @@ fun ProfileScreen(
             )
             Rule("you")
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("sex", fontFamily = Obs.mono, fontSize = 13.sp, color = colors.ink2)
+                Text("Sex", fontFamily = Obs.prose, fontSize = 15.sp, color = colors.ink)
                 Spacer(Modifier.weight(1f))
                 Segmented(
                     options = listOf("M", "F", "O"),
@@ -234,21 +236,21 @@ fun ProfileScreen(
                     onSelect = { sex = listOf("M", "F", "O")[it]; saved.value = false },
                 )
             }
-            NumberField("age", age, "years") { age = it; saved.value = false }
-            NumberField("height", heightCm, "cm") { heightCm = it; saved.value = false }
-            NumberField("weight", weightKg, "kg") { weightKg = it; saved.value = false }
-            NumberField("ring size", ringSize, "us") { ringSize = it; saved.value = false }
+            NumberField("Age", age, "years") { age = it; saved.value = false }
+            NumberField("Height", heightCm, "cm") { heightCm = it; saved.value = false }
+            NumberField("Weight", weightKg, "kg") { weightKg = it; saved.value = false }
+            NumberField("Ring size", ringSize, "us") { ringSize = it; saved.value = false }
 
             // Said out loud: the fields start out with guesses, and until they are saved the
             // figures built on them are not shown.
-            ActionRow(if (saved.value) "Saved" else "Save") { commit(); saved.value = true }
+            BigButton(if (saved.value) "Saved" else "Save", enabled = !saved.value) { commit(); saved.value = true }
 
             // Not finished: Android is never asked for the permissions this needs, so nothing
             // was read or written, whatever the switch said.
             if (!HEALTH_CONNECT_WORKS) return@Column
 
             Rule("health connect")
-            ActionRow("Import height & weight from Health Connect", onImportHealth)
+            ActionRow("Import height & weight from Health Connect", onClick = onImportHealth)
             Text(
                 // An honest divergence: Health Connect has no date-of-birth or biological-sex
                 // record, so unlike iOS we cannot prefill those. Documented in docs/clients.md.
@@ -272,7 +274,7 @@ fun ProfileScreen(
                     onSelect = { onHealthExportChange(it == 1) },
                 )
             }
-            ActionRow("Remove Ringpile records from Health Connect", onRemoveHealthSamples)
+            ActionRow("Remove Ringpile records from Health Connect", onClick = onRemoveHealthSamples)
             healthNote?.let {
                 Text(it, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
             }
@@ -284,40 +286,13 @@ fun ProfileScreen(
 private fun NumberField(label: String, value: String, unit: String, onChange: (String) -> Unit) {
     val colors = Obs.colors
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontFamily = Obs.mono, fontSize = 13.sp, color = colors.ink2)
-        Spacer(Modifier.weight(1f))
-        BasicTextField(
-            value = value,
-            onValueChange = { new -> onChange(new.filter { it.isDigit() || it == '.' }) },
-            singleLine = true,
-            textStyle = TextStyle(
-                fontFamily = Obs.mono,
-                fontSize = 15.sp,
-                color = colors.ink,
-            ),
-            cursorBrush = SolidColor(colors.ink),
-            modifier = Modifier
-                .width(70.dp)
-                .background(colors.rule.copy(alpha = 0.35f), RoundedCornerShape(4.dp))
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+        Text(label, Modifier.weight(1f), fontFamily = Obs.prose, fontSize = 15.sp, color = colors.ink)
+        Field(
+            value, { new -> onChange(new.filter { it.isDigit() || it == '.' }) }, "$label, $unit", Modifier.width(96.dp),
+            keyboard = KeyboardOptions(keyboardType = KeyboardType.Number), align = TextAlign.End,
         )
         Spacer(Modifier.width(8.dp))
-        Text(unit, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
+        Text(unit, Modifier.width(52.dp), fontFamily = Obs.prose, fontSize = 13.sp, color = colors.ink2)
     }
 }
 
-@Composable
-internal fun ActionRow(label: String, onClick: () -> Unit) {
-    val colors = Obs.colors
-    Text(
-        label,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .background(colors.rule.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 12.dp, vertical = 15.dp),
-        fontFamily = Obs.mono,
-        fontSize = 13.sp,
-        color = colors.ink,
-    )
-}

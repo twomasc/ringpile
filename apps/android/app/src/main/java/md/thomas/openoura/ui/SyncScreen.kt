@@ -143,9 +143,9 @@ fun SyncScreen(ring: RingSync, s: Summary?, onBack: () -> Unit, onOpenSettings: 
                 if (!remember { Backup.state(context).on }) {
                     Rule("backup")
                     Said("The ring's key and your nights are only on this phone. The key can't be read off the ring again.")
-                    ActionRow("Back up to Google Drive", onOpenSettings)
+                    ActionRow("Back up to Google Drive", go = true, onClick = onOpenSettings)
                 }
-                Folded("Technical details") {
+                Folded("Technical details", "The key, pairing again, the log and deleting data") {
                     Facts(ring, s)
                     KeyPart(key, useKey)
                     Folded("Pair the ring again") { HowToPair(ring, pair) }
@@ -282,11 +282,11 @@ private fun CameIn(ring: RingSync, s: Summary?) {
     if (night == null && report == null) return
     Column(Modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (night != null) {
-            ObsStat("latest night", s.wakeYmd(night) ?: night.date ?: "—")
+            ObsStat("latest night", s.wakeYmd(night) ?: night.date ?: "-")
             ObsStat("slept", night.metrics?.let { fmtMinutes(it.asleepMin) } ?: fmtHours(night.inBedH))
             ObsStat("nights on this phone", grouped(nights.toLong()))
         }
-        if (report != null) ObsStat("new in the last sync", if (report.inserted == 0L) "nothing" else "${grouped(report.inserted)} readings")
+        if (report != null) ObsStat("new in the last sync", if (report.inserted == 0L) "nothing" else grouped(report.inserted) + if (report.inserted == 1L) " reading" else " readings")
     }
 }
 
@@ -341,6 +341,8 @@ private fun Facts(ring: RingSync, s: Summary?) {
         (ring.lastSummary?.serial ?: device?.serial)?.let { ObsStat("serial", it) }
         device?.firmware?.let { ObsStat("firmware", it) }
         ring.lastSuccessfulSyncAtMs?.let { ObsStat("last sync", fmtMoment(it / 1000)) }
+        device?.let { ObsStat("days of data", fmt(it.daysOfData)) }
+        for (warning in s?.clock?.warnings.orEmpty()) EmptyNote(warning)
         ring.lastSummary?.let {
             ObsStat("events read", grouped(it.eventsSynced))
             ObsStat("next cursor", "${it.nextCursor}")
@@ -354,18 +356,9 @@ private fun KeyPart(saved: String, onUse: (String) -> Unit) {
     var typed by remember(saved) { mutableStateOf(saved) }
     var shown by remember { mutableStateOf(false) }
     Rule("ring key")
-    BasicTextField(
-        value = typed,
-        onValueChange = { typed = it.trim() },
-        singleLine = true,
-        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
-        textStyle = TextStyle(fontFamily = Obs.mono, fontSize = 14.sp, color = colors.ink),
-        cursorBrush = SolidColor(colors.ink),
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics { contentDescription = "ring key" }
-            .background(colors.rule.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 10.dp, vertical = 12.dp),
+    Field(
+        typed, { typed = it.trim() }, "ring key", Modifier.fillMaxWidth(),
+        shownAs = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
     )
     Text(
         when {
@@ -387,7 +380,7 @@ private fun DeletePart(ring: RingSync) {
     var sure by remember { mutableStateOf(false) }
     Rule("delete")
     Said("Every night and day on this phone goes. The ring only keeps the most recent ones, so older data comes back from a backup or not at all.")
-    ActionRow(if (sure) "Tap again to delete all of it" else "Delete all ring data on this phone") {
+    ActionRow(if (sure) "Tap again to delete all of it" else "Delete all ring data on this phone", danger = true) {
         if (sure) ring.resetLocalDatabase()
         sure = !sure
     }
@@ -401,8 +394,7 @@ private fun DiagnosticsPart() {
     Rule("log")
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Segmented(options = listOf("hide", "show"), selectedIndex = if (shown) 1 else 0, onSelect = { shown = it == 1 })
-        Spacer(Modifier.weight(1f))
-        ActionRowInline("copy all") { copyDiagnostics(context) }
+        ActionRow("Copy all", modifier = Modifier.weight(1f)) { copyDiagnostics(context) }
     }
     if (!shown) return
     val crashes = remember { Diagnostics.previousCrashes(context) }
@@ -423,56 +415,6 @@ private fun DiagnosticsPart() {
         fontFamily = Obs.mono,
         fontSize = 10.sp,
         color = colors.ink2,
-    )
-}
-
-/** One line that opens to the rest, and remembers it across a rotation. */
-@Composable
-private fun Folded(title: String, content: @Composable () -> Unit) {
-    val colors = Obs.colors
-    var open by rememberSaveable(title) { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(
-            Modifier.fillMaxWidth()
-                .clickable(role = Role.Button, onClickLabel = if (open) "fold" else "open") { open = !open }
-                .semantics { stateDescription = if (open) "open" else "folded" }
-                .padding(vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(title, Modifier.weight(1f), fontFamily = Obs.mono, fontSize = 13.sp, color = colors.ink2)
-            Text(if (open) "−" else "+", Modifier.clearAndSetSemantics { }, fontFamily = Obs.mono, fontSize = 18.sp, color = colors.ink2)
-        }
-        if (open) content()
-    }
-}
-
-@Composable
-internal fun BigButton(label: String, enabled: Boolean, onClick: () -> Unit) {
-    val colors = Obs.colors
-    Text(
-        label,
-        Modifier.fillMaxWidth().padding(top = 6.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (enabled) colors.ink else colors.rule)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(vertical = 16.dp, horizontal = 12.dp),
-        fontFamily = Obs.prose, fontSize = 16.sp, fontWeight = FontWeight.Medium,
-        color = if (enabled) colors.paper else colors.muted, textAlign = TextAlign.Center,
-    )
-}
-
-@Composable
-private fun ActionRowInline(label: String, onClick: () -> Unit) {
-    val colors = Obs.colors
-    Text(
-        label,
-        modifier = Modifier
-            .clickable(onClick = onClick)
-            .background(colors.rule.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        fontFamily = Obs.mono,
-        fontSize = 12.sp,
-        color = colors.ink,
     )
 }
 

@@ -28,7 +28,9 @@ import androidx.compose.ui.unit.sp
 // something is genuinely good, orange/red when there is a problem.
 //
 // Port of apps/ios/OuraApp/Theme.swift — the hex values are shared verbatim, so a
-// palette change belongs in both files.
+// palette change belongs in both files. `edge`, `raised` and `field`, and a dark `rule` a shade
+// lighter, are Android's own: the shared hairline is too faint to outline something to press. So are
+// the light `good`, `bad` and `alert`, darkened until they can be read as text.
 
 @Immutable
 data class ObsColors(
@@ -39,6 +41,10 @@ data class ObsColors(
     val muted: Color,
     val link: Color,
     val rule: Color,
+    /** The outline of what can be used, and the fills of a button and of a field. */
+    val edge: Color,
+    val raised: Color,
+    val field: Color,
     // Diagrams sit in the same ink family. Status uses the investing-post green/orange.
     val chart: Color,
     val good: Color,
@@ -75,30 +81,36 @@ data class ObsColors(
     }
 }
 
-private val LightColors = ObsColors(
+internal val LightColors = ObsColors(
     paper = Color(0xFFFBFAF6),
     ink = Color(0xFF26231E),
     ink2 = Color(0xFF57534B),
     muted = Color(0xFF6E695F),
     link = Color(0xFF2E2B26),
     rule = Color(0xFFE7E3DA),
+    edge = Color(0xFF857F73),
+    raised = Color(0xFFF5F2EA),
+    field = Color(0xFFFFFFFF),
     chart = Color(0xFF6E695F),
-    good = Color(0xFF1BAF7A),
-    bad = Color(0xFFEB6834),
-    alert = Color(0xFFC4472C),
+    good = Color(0xFF12805A),
+    bad = Color(0xFFB4511D),
+    alert = Color(0xFFB23A24),
     deep = Color(0xFF104281),
     light = Color(0xFF6DA7EC),
     rem = Color(0xFF1BAF7A),
     wake = Color(0xFFEDA100),
 )
 
-private val DarkColors = ObsColors(
+internal val DarkColors = ObsColors(
     paper = Color(0xFF131110),
     ink = Color(0xFFEFEBE2),
     ink2 = Color(0xFFCFC9BF),
     muted = Color(0xFFA8A195),
     link = Color(0xFFE3DDD2),
-    rule = Color(0xFF2C2925),
+    rule = Color(0xFF38342E),
+    edge = Color(0xFF837B6E),
+    raised = Color(0xFF24211D),
+    field = Color(0xFF0A0908),
     chart = Color(0xFFA8A195),
     good = Color(0xFF2EC48C),
     bad = Color(0xFFE07A4A),

@@ -113,7 +113,7 @@ class RingPresenceService : CompanionDeviceService() {
     private fun syncIfWorthIt() {
         val last = Prefs.of(this).getLong(Prefs.LAST_SUCCESSFUL_SYNC_AT, 0L)
         if (System.currentTimeMillis() - last < SyncEngine.NEARBY_COOLDOWN_MS) return
-        log("companion", "the ring is near — syncing")
+        log("companion", "the ring is near, syncing")
         SyncScheduler.syncNow(this, RingSyncWorker.SOURCE_NEARBY)
     }
 }

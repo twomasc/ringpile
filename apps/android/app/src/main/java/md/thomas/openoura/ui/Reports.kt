@@ -151,8 +151,8 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier) {
             listOf(
                 fmtHours(night.inBedH) to "in bed",
                 fmtMinutes(metrics?.asleepMin) to "asleep",
-                (night.efficiency?.let { "${it.roundToInt()}%" } ?: "—") to "efficiency",
-                (night.start ?: "—") to "bedtime",
+                (night.efficiency?.let { "${it.roundToInt()}%" } ?: "-") to "efficiency",
+                (night.start ?: "-") to "bedtime",
             )
         )
 
@@ -295,6 +295,15 @@ fun ActivityReport(s: Summary, day: String, modifier: Modifier = Modifier) {
         }
         EmptyNote("Steps and distance are estimates from how hard you moved, not counted steps.")
 
+        val spells = s.activitySpells[day].orEmpty()
+        if (spells.isNotEmpty()) {
+            Rule("on the move")
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (w in spells) SessionRow(w.label, w.minutes, w.start)
+            }
+            EmptyNote("Ten minutes or more at the effort of a brisk walk, or harder. The app sees how hard you moved, not what you did.")
+        }
+
         if (sessions.isNotEmpty()) {
             Rule("detected sessions")
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -342,36 +351,6 @@ fun MetProfile(timeline: WakingActivityTimeline, modifier: Modifier = Modifier) 
     }
 }
 
-/** A small segmented control in the Quiet Ink idiom (Material's is far too loud). */
-@Composable
-fun Segmented(options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    val colors = Obs.colors
-    Row(
-        // Scrolls when large text makes the choices wider than the screen.
-        modifier.background(colors.paper, RoundedCornerShape(6.dp)).horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        options.forEachIndexed { i, label ->
-            val selected = i == selectedIndex
-            Text(
-                label,
-                modifier = Modifier
-                    .clickable { onSelect(i) }
-                    .background(
-                        if (selected) colors.ink.copy(alpha = 0.08f) else Color.Transparent,
-                        RoundedCornerShape(6.dp),
-                    )
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                fontFamily = Obs.mono,
-                fontSize = 12.sp,
-                maxLines = 1,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                color = if (selected) colors.ink else colors.muted,
-            )
-        }
-    }
-}
-
 @Composable
 fun EmptyNote(text: String, modifier: Modifier = Modifier) {
     Text(
@@ -383,15 +362,15 @@ fun EmptyNote(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-private fun pct(v: Double?): String = v?.let { "${it.roundToInt()}%" } ?: "—"
+private fun pct(v: Double?): String = v?.let { "${it.roundToInt()}%" } ?: "-"
 
 internal fun fmtSteps(steps: Double?): String {
-    if (steps == null || !steps.isFinite()) return "—"
+    if (steps == null || !steps.isFinite()) return "-"
     return if (steps >= 10_000) "%.1fk".format(steps / 1000) else "${steps.roundToInt()}"
 }
 
 internal fun fmtKm(metres: Double?): String {
-    if (metres == null || !metres.isFinite()) return "—"
+    if (metres == null || !metres.isFinite()) return "-"
     return "%.1f km".format(metres / 1000)
 }
 

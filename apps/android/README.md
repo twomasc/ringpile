@@ -137,6 +137,8 @@ A build of the `lite` flavor for daily use, without the torch models: `dk.rph.op
   `ble/Companion.kt` is what lets that sync run to its end; every three hours as a fallback.
 - **Live pulse** (`ble/LivePulse.kt`, `ui/PulseCard.kt`) and **a timeline that zooms to an hour** (`data/Timeline.kt`, `ui/DayTimeline.kt`).
 - **Breathing** (`data/Breath.kt`, `ble/BreathRun.kt`, `ui/BreathScreen.kt`): kept in `breathing.json`, which is in the backup.
+- **Controls** (`ui/Controls.kt`): every button, field, switch and fold, one look each. `ControlContrastTest` holds their
+  outlines at 3:1 and text at 4.5:1 in both themes. Light, dark or as the phone: `ui/Look.kt`, chosen in Settings.
 - **Trends** (`data/Trends.kt`, `ui/TrendScreen.kt`): a nightly number week against week, month against month,
   a year ago, by month and by weekday, on a real calendar where a missing night is a gap.
 - **Backup** to one file, sealed with a password if wanted, anywhere Android's file picker reaches (`backup/`).

@@ -89,7 +89,7 @@ internal fun PulseCard(
                 Line(today, TimeWindow(now, 24 * TimeWindow.HOUR))
                 Row(Modifier.fillMaxWidth()) {
                     Text("last 24 hours", Modifier.weight(1f), fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
-                    Text("zoom in ›", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.link)
+                    Text("Zoom in ›", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.link)
                 }
             }
         }
@@ -101,10 +101,10 @@ internal fun PulseCard(
             else -> if (last == null) Said("No pulse from the last 24 hours yet. Sync, or measure it now.")
         }
         if (pulse?.busy == true) {
-            if (pulse.phase != LivePulse.Phase.REACHING) ActionRow("Stop", onStop)
+            if (pulse.phase != LivePulse.Phase.REACHING) ActionRow("Stop", onClick = onStop)
         } else {
-            ActionRow("Measure my pulse now", onMeasure)
-            ActionRow("Breathing exercise", onBreathe)
+            ActionRow("Measure my pulse now", onClick = onMeasure)
+            ActionRow("Breathing exercise", go = true, onClick = onBreathe)
         }
     }
 }

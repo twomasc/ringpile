@@ -128,9 +128,9 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
             },
         )
         TimeChart(kind, shown, w, offset, picked, onPick = { picked = it }) { moved -> window = moved(window ?: w, now) }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { ActionRow("‹ earlier") { picked = null; window = w.panned(-w.width, now) } }
-            if (w.end < now - 1) ActionRow("later ›") { picked = null; window = w.panned(w.width, now) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActionRow("‹ Earlier", modifier = Modifier.weight(1f)) { picked = null; window = w.panned(-w.width, now) }
+            ActionRow("Later ›", enabled = w.end < now - 1, modifier = Modifier.weight(1f)) { picked = null; window = w.panned(w.width, now) }
         }
         if (shown.isNotEmpty()) {
             val low = shown.minBy { it.value }
@@ -177,7 +177,7 @@ private fun TimeChart(
     Canvas(
         Modifier.fillMaxWidth().height(230.dp).clipToBounds()
             .semantics {
-                contentDescription = "${kind.title}, ${shown.size} measurements from " +
+                contentDescription = "${kind.heading}, ${shown.size} measurements from " +
                     "${clock(window.start, offset, YMD_HM)} to ${clock(window.end, offset, YMD_HM)}"
             }
             .pointerInput(kind) {

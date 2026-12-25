@@ -253,7 +253,7 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
 
     fun resetLocalDatabase() {
         if (SyncEngine.isRunning()) {
-            status = "can't reset while a sync is running — wait for it to finish"
+            status = "can't reset while a sync is running. Wait for it to finish"
             return
         }
         DB.resetWritableStore(context)
@@ -264,7 +264,7 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
             .remove(Prefs.SYNC_INCOMPLETE)
             .remove(Prefs.LAST_AUTOMATIC_ATTEMPT_AT)
             .apply()
-        status = "local sync database reset — sync again"
+        status = "local sync database reset. Sync again"
         log("db", "writable sync database reset")
     }
 }

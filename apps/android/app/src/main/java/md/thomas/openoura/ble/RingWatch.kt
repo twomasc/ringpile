@@ -82,7 +82,7 @@ class RingSightedReceiver : BroadcastReceiver() {
         RingWatch.stop(context)
         val last = Prefs.of(context).getLong(Prefs.LAST_SUCCESSFUL_SYNC_AT, 0L)
         if (System.currentTimeMillis() - last < SyncEngine.NEARBY_COOLDOWN_MS) return
-        log("watch", "the ring is near — syncing")
+        log("watch", "the ring is near, syncing")
         SyncScheduler.syncNow(context, RingSyncWorker.SOURCE_NEARBY)
     }
 }

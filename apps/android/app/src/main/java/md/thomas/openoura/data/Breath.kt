@@ -15,7 +15,7 @@ data class BreathPattern(
     val breatheOut: Double = 6.0,
     val holdEmpty: Double = 0.0,
 ) {
-    enum class Part { IN, FULL, OUT, EMPTY }
+    enum class Part(val word: String) { IN("in"), FULL("hold"), OUT("out"), EMPTY("hold") }
 
     /** Where in the breathing one is: [fullness] is 0 with empty lungs and 1 with full ones. */
     data class Moment(val part: Part, val left: Double, val fullness: Double, val turn: Int)
@@ -23,9 +23,15 @@ data class BreathPattern(
     val cycle: Double get() = breatheIn + holdFull + breatheOut + holdEmpty
     val perMinute: Double get() = 60 / cycle
 
+    /** For reading: a pause of nothing is not mentioned. */
+    val words: String
+        get() = Part.entries.filter { of(it) > 0 }.joinToString(" · ") { "${it.word} ${short(of(it))}" }
+
     val label: String
         get() = listOf(breatheIn, holdFull, breatheOut, holdEmpty)
-            .joinToString(" · ") { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }
+            .joinToString(" · ", transform = ::short)
+
+    private fun short(seconds: Double) = if (seconds % 1.0 == 0.0) "${seconds.toInt()}" else "$seconds"
 
     fun of(part: Part): Double = when (part) {
         Part.IN -> breatheIn
@@ -73,9 +79,9 @@ data class BreathPattern(
         }
 
         val PRESETS = listOf(
-            "calm" to BreathPattern(4.0, 0.0, 6.0, 0.0),
-            "even" to BreathPattern(5.0, 0.0, 5.0, 0.0),
-            "box" to BreathPattern(4.0, 4.0, 4.0, 4.0),
+            "Calm" to BreathPattern(4.0, 0.0, 6.0, 0.0),
+            "Even" to BreathPattern(5.0, 0.0, 5.0, 0.0),
+            "Box" to BreathPattern(4.0, 4.0, 4.0, 4.0),
         )
     }
 }
@@ -196,4 +202,24 @@ data class BreathBook(
     val minutes: Int = 3,
     val buzz: Boolean = true,
     val sessions: List<BreathSession> = emptyList(),
-)
+    /** Whether the ring is asked for pulse and HRV. */
+    val measure: Boolean = true,
+    /** The seconds set by hand, kept while a preset is used, and whether they are the ones in use. */
+    val own: BreathPattern? = null,
+    val usesOwn: Boolean = false,
+) {
+    /** Which of the presets is in use; one past the last for one's own. */
+    val choice: Int
+        get() = BreathPattern.PRESETS.indexOfFirst { it.second == pattern }
+            .takeIf { it >= 0 && !usesOwn } ?: BreathPattern.PRESETS.size
+
+    fun choose(i: Int): BreathBook {
+        val mine = own ?: pattern.takeIf { choice == BreathPattern.PRESETS.size }
+        val preset = BreathPattern.PRESETS.getOrNull(i)?.second
+        return copy(pattern = preset ?: mine ?: pattern, own = mine, usesOwn = preset == null)
+    }
+
+    /** Changing a second of a preset makes it one's own. */
+    fun set(part: BreathPattern.Part, seconds: Double): BreathBook =
+        pattern.with(part, seconds).let { copy(pattern = it, own = it, usesOwn = true) }
+}

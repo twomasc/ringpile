@@ -67,7 +67,7 @@ fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: (
     val usual = kind.baseline(s)
     var picked by remember(span, trends) { mutableStateOf<Night?>(null) }
 
-    Sheet(kind.title, onBack) {
+    Sheet(kind.heading, onBack) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 40.dp),
@@ -267,7 +267,7 @@ private fun TrendChart(
     Canvas(
         Modifier.fillMaxWidth().height(230.dp)
             .semantics {
-                contentDescription = "${kind.title}, ${nights.size} nights from ${nights.first().day} to $to, " +
+                contentDescription = "${kind.heading}, ${nights.size} nights from ${nights.first().day} to $to, " +
                     "from ${fmt(nights.minOf { it.value }, kind.decimals)} to ${fmt(nights.maxOf { it.value }, kind.decimals)} ${kind.unit}"
             }
             .pointerInput(nights) { detectTapGestures { onPick(nearest(it.x, size.width.toFloat(), density)) } }

@@ -3,6 +3,10 @@ package md.thomas.openoura.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,7 +73,7 @@ fun BreathScreen(ring: RingSync, onBack: () -> Unit) {
     val run = ring.breath
     val leave = { if (run != null) ring.leaveBreathing() else onBack() }
     BackHandler(enabled = run != null) { leave() }
-    Sheet("breathing", leave) {
+    Sheet("Breathing", leave) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 40.dp),
@@ -90,41 +94,60 @@ private fun ColumnScope.Choose(ring: RingSync) {
     val book = ring.breathBook
     val pattern = book.pattern
     val connected = remember { ring.hasStoredKey() }
-    Said("Follow a circle with your breath, and see your pulse move with it. The app measures you for a minute before and a minute after.")
+    Said("Follow a circle with your breath, and see your pulse move with it.")
     Segmented(
-        options = BreathPattern.PRESETS.map { it.first },
-        selectedIndex = BreathPattern.PRESETS.indexOfFirst { it.second == pattern },
-        onSelect = { ring.keepBreathing(book.copy(pattern = BreathPattern.PRESETS[it].second)) },
+        options = BreathPattern.PRESETS.map { it.first } + "My own",
+        selectedIndex = book.choice,
+        onSelect = { ring.keepBreathing(book.choose(it)) },
     )
-    Column(Modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (part in Part.entries) {
-            Seconds(name(part), pattern.of(part), BreathPattern.range(part)) {
-                ring.keepBreathing(book.copy(pattern = pattern.with(part, it)))
+    Column(Modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Shape(pattern)
+        Text(pattern.words, fontFamily = Obs.mono, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Obs.colors.ink)
+        Folded("Change the seconds", "${fmt(pattern.perMinute, 1)} breaths a minute") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (part in Part.entries) {
+                    Seconds(name(part), pattern.of(part), BreathPattern.range(part)) { ring.keepBreathing(book.set(part, it)) }
+                }
             }
         }
-        Text(
-            "${fmt(pattern.perMinute, 1)} breaths a minute", Modifier.padding(top = 6.dp),
-            fontFamily = Obs.mono, fontSize = 12.sp, color = Obs.colors.ink2,
-        )
     }
-    Rule("minutes of exercise")
+    Rule("minutes")
     Segmented(
         options = MINUTES.map { "$it" },
         selectedIndex = MINUTES.indexOf(book.minutes),
         onSelect = { ring.keepBreathing(book.copy(minutes = MINUTES[it])) },
     )
-    BigButton(if (connected) "Start" else "Start without a ring", enabled = true) { ring.startBreathing(measured = connected) }
-    if (connected) ActionRow("Only the exercise, without measuring") { ring.startBreathing(measured = false) }
-    ActionRow("Buzz when the breath turns: ${if (book.buzz) "on" else "off"}") { ring.keepBreathing(book.copy(buzz = !book.buzz)) }
+    if (connected) {
+        Toggle("Measure pulse and HRV", "A minute before and a minute after.", book.measure) { ring.keepBreathing(book.copy(measure = it)) }
+    }
+    BigButton("Start", enabled = true) { ring.startBreathing(measured = connected && book.measure) }
     Said("Sit or lie down, never while driving or in water. If you get dizzy, stop and breathe as you like. Shorter pauses are easier.")
     History(book.sessions)
 }
 
+/** Two breaths as the lungs would draw them. */
+@Composable
+private fun Shape(pattern: BreathPattern) {
+    val colors = Obs.colors
+    Canvas(Modifier.fillMaxWidth().height(64.dp).clearAndSetSemantics { }) {
+        val room = 2.dp.toPx()
+        val line = Path()
+        for (i in 0..160) {
+            val m = pattern.at(2 * pattern.cycle * i / 160.0001)
+            val at = Offset(size.width * i / 160, room + (size.height - 2 * room) * (1 - m.fullness).toFloat())
+            if (i == 0) line.moveTo(at.x, at.y) else line.lineTo(at.x, at.y)
+        }
+        val under = Path().apply { addPath(line); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
+        drawPath(under, colors.light.copy(alpha = 0.25f))
+        drawPath(line, colors.light, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
 private fun name(part: Part) = when (part) {
-    Part.IN -> "breathe in"
-    Part.FULL -> "hold"
-    Part.OUT -> "breathe out"
-    Part.EMPTY -> "hold, empty"
+    Part.IN -> "Breathe in"
+    Part.FULL -> "Hold"
+    Part.OUT -> "Breathe out"
+    Part.EMPTY -> "Hold, empty"
 }
 
 private fun spoken(part: Part) = when (part) {
@@ -143,7 +166,7 @@ private fun Seconds(label: String, value: Double, range: ClosedFloatingPointRang
         Step("-", "$label, shorter", value > range.start) { onChange(value - BreathPattern.STEP) }
         Text(
             "${short(value)} s",
-            Modifier.widthIn(min = 64.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            Modifier.widthIn(min = 84.dp).semantics { liveRegion = LiveRegionMode.Polite },
             fontFamily = Obs.mono, fontSize = 16.sp, fontWeight = FontWeight.Medium,
             color = if (value == 0.0) colors.muted else colors.ink, textAlign = TextAlign.Center, maxLines = 1,
         )
@@ -155,12 +178,13 @@ private fun Seconds(label: String, value: Double, range: ClosedFloatingPointRang
 private fun Step(sign: String, says: String, enabled: Boolean, onClick: () -> Unit) {
     val colors = Obs.colors
     Box(
-        Modifier.size(48.dp).clickable(enabled = enabled, onClick = onClick)
-            .background(colors.rule.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+        Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(colors.raised)
+            .border(1.dp, if (enabled) colors.edge else colors.rule, RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = says },
         contentAlignment = Alignment.Center,
     ) {
-        Text(sign, fontFamily = Obs.mono, fontSize = 20.sp, color = if (enabled) colors.ink else colors.rule)
+        Text(sign, fontFamily = Obs.mono, fontSize = 20.sp, color = if (enabled) colors.ink else colors.edge)
     }
 }
 
@@ -319,7 +343,7 @@ private fun ColumnScope.Result(run: BreathRun, book: BreathBook, onDone: () -> U
         Column(Modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Change("pulse", r.before?.bpm, r.after?.bpm, "bpm", goodUp = false)
             Change("hrv", r.before?.hrv, r.after?.hrv, "ms", goodUp = true)
-            ObsStat("breathing", r.pattern.label)
+            ObsStat("breathing", r.pattern.words)
             ObsStat("exercise", clock(r.seconds.toDouble()))
         }
         when {
@@ -332,7 +356,7 @@ private fun ColumnScope.Result(run: BreathRun, book: BreathBook, onDone: () -> U
         }
         Said("Both sides are one minute of ordinary breathing. One minute is a rough measure that moves by itself, so look at many sessions, not at one. It cannot be compared with your nightly HRV.")
     }
-    BigButton("Done", enabled = true, onDone)
+    BigButton("Done", enabled = true, onClick = onDone)
     History(book.sessions)
 }
 
@@ -372,7 +396,7 @@ private fun ColumnScope.History(sessions: List<BreathSession>) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth()) {
                 Text(fmtMoment(s.atUnix), Modifier.weight(1f), fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2)
-                Text("${s.pattern.label}, ${clock(s.seconds.toDouble())}", fontFamily = Obs.mono, fontSize = 12.sp, color = colors.muted)
+                Text("${s.pattern.words}, ${clock(s.seconds.toDouble())}", fontFamily = Obs.mono, fontSize = 12.sp, color = colors.muted)
             }
             fun pair(a: Double?, b: Double?) = "${a?.roundToInt() ?: "-"} → ${b?.roundToInt() ?: "-"}"
             Text(

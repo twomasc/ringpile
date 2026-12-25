@@ -38,6 +38,22 @@ class BreathTest {
     }
 
     @Test
+    fun `a preset changed by hand becomes ones own, and is there to come back to`() {
+        val box = BreathBook().choose(2)
+        assertEquals("in 4 · hold 4 · out 4 · hold 4", box.pattern.words)
+        assertEquals("in 4 · out 6", BreathPattern().words)
+        val mine = box.set(Part.OUT, 7.0)
+        assertEquals(3, mine.choice)
+        assertEquals(0, mine.choose(0).choice)
+        assertEquals(mine.pattern, mine.choose(0).choose(3).pattern)
+        assertEquals(3, BreathBook().choose(3).choice)
+        // set by hand in 0.4.0, before there was a place for it
+        val old = BreathBook(pattern = BreathPattern(4.0, 0.5, 6.0, 0.0))
+        assertEquals(3, old.choice)
+        assertEquals(old.pattern, old.choose(1).choose(3).pattern)
+    }
+
+    @Test
     fun `no part can be set out of reach`() {
         val p = BreathPattern()
         assertEquals(2.0, p.with(Part.IN, 0.0).breatheIn, 0.0)

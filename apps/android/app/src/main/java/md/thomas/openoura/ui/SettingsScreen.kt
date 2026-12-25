@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,32 +46,89 @@ import kotlinx.coroutines.withContext
 import md.thomas.openoura.backup.Backup
 import md.thomas.openoura.backup.Sealed
 import md.thomas.openoura.ble.Companion
+import md.thomas.openoura.ble.RingSync
 import md.thomas.openoura.notify.Reminder
 import md.thomas.openoura.notify.Reminders
 
-/** Everything that is set once: the profile, the backup, syncing by itself, and what to be told. */
+/** What can be set, with how it stands now on every line; the long parts fold out. */
 @Composable
-fun SettingsScreen(onOpenProfile: () -> Unit, onRestored: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(ring: RingSync, onOpenProfile: () -> Unit, onOpenRing: () -> Unit, onRestored: () -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val backedUp = rememberSaveable { Backup.state(context).on }
     Sheet("Settings", onBack) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Rule("you")
-            ActionRow("Profile: age, height, weight", onOpenProfile)
-            BackupPart(onRestored)
-            CompanionPart()
+            // First while there is no backup, since that is what most needs doing. It stays put until
+            // the page is opened anew, so nothing jumps under the finger that turns it on.
+            if (!backedUp) DataPart(onOpenProfile, onRestored)
+
+            Rule("look")
+            Segmented(Look.entries.map { it.label }, Look.now.ordinal, onSelect = { Look.choose(context, Look.entries[it]) })
+
+            Rule("breathing")
+            val book = ring.breathBook
+            Toggle("Buzz when the breath turns", "So you can close your eyes.", book.buzz) { ring.keepBreathing(book.copy(buzz = it)) }
+            Toggle("Measure pulse and HRV", "A minute before and a minute after the exercise.", book.measure) { ring.keepBreathing(book.copy(measure = it)) }
+
             ReminderPart()
+
+            if (backedUp) DataPart(onOpenProfile, onRestored)
+
+            Rule("the ring")
+            ActionRow("Your ring: sync, key, pairing", go = true, onClick = onOpenRing)
+            CompanionPart()
+
+            Rule("about")
+            AboutPart()
         }
+    }
+}
+
+@Composable
+private fun DataPart(onOpenProfile: () -> Unit, onRestored: () -> Unit) {
+    Rule("your data")
+    BackupPart(onRestored)
+    ActionRow("You: age, height, weight", go = true, onClick = onOpenProfile)
+}
+
+@Composable
+private fun AboutPart() {
+    val context = LocalContext.current
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty().removeSuffix("-lite") }
+    ObsStat("Ringpile", version)
+    Said("Everything is kept on this phone, and the app has no access to the internet. Nearly all of it is written by an AI. It is not a medical device.")
+    // The link opens in the browser; the app itself still goes nowhere.
+    ActionRow("New versions and the code on GitHub", go = true) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/twomasc/ringpile"))) }
     }
 }
 
 @Composable
 private fun BackupPart(onRestored: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf(Backup.state(context)) }
+    // Open while there is none: it is the one thing here that should not be left as it is.
+    Folded("Backup", headline(state), startOpen = !state.on) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { BackupInside(state, { state = it }, onRestored) }
+    }
+}
+
+private fun headline(state: Backup.State): String = when {
+    !state.on -> "Off. Your nights are only on this phone."
+    state.problem != null -> "The last one failed"
+    state.doneAtMs == null -> "Not saved yet"
+    state.place == Backup.Place.DRIVE -> "Saved in Google Drive, ${fmtAgo(System.currentTimeMillis() - state.doneAtMs)}"
+    state.place == Backup.Place.THIS_PHONE -> "Saved on this phone only"
+    else -> "Saved ${fmtAgo(System.currentTimeMillis() - state.doneAtMs)}"
+}
+
+@Composable
+private fun BackupInside(state: Backup.State, onState: (Backup.State) -> Unit, onRestored: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var note by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf<String?>(null) }
     var lock by remember { mutableStateOf(false) }
@@ -89,7 +147,7 @@ private fun BackupPart(onRestored: () -> Unit) {
             } catch (e: Exception) {
                 e.message ?: e.toString()
             }
-            state = Backup.state(context)
+            onState(Backup.state(context))
             working = null
         }
     }
@@ -109,7 +167,6 @@ private fun BackupPart(onRestored: () -> Unit) {
         if (uri != null) work("looking at the file…") { found = uri to Backup.isLocked(context, uri); null }
     }
 
-    Rule("backup")
     val waiting = working
     val chosen = found
     if (waiting != null) {
@@ -123,9 +180,9 @@ private fun BackupPart(onRestored: () -> Unit) {
         Said("This replaces what the app holds now with what is in the backup.", strong = true)
         if (locked) {
             Said("This backup is locked. Type the password you chose when you made it.")
-            Secret("the backup's password", password) { password = it }
+            Secret("The backup's password", password) { password = it }
         }
-        if (!locked || password.isNotEmpty()) ActionRow("Restore this backup") {
+        BigButton("Restore this backup", enabled = !locked || password.isNotEmpty()) {
             val secret = password.takeIf { locked }
             password = ""; found = null
             work("restoring…") {
@@ -141,16 +198,6 @@ private fun BackupPart(onRestored: () -> Unit) {
 
     if (state.on) {
         val done = state.doneAtMs
-        Text(
-            when {
-                done == null -> "Not saved yet"
-                state.place == Backup.Place.DRIVE -> "Saved in Google Drive"
-                state.place == Backup.Place.THIS_PHONE -> "Saved on this phone only"
-                else -> "Backup is on"
-            },
-            fontFamily = Obs.serif, fontSize = 20.sp,
-            color = if (done != null && state.problem == null && state.place != Backup.Place.THIS_PHONE) Obs.colors.good else Obs.colors.ink,
-        )
         if (state.place == Backup.Place.THIS_PHONE) {
             Said("If the phone is lost, so is the backup. Stop it here and start again with Drive.", strong = true)
         }
@@ -165,14 +212,13 @@ private fun BackupPart(onRestored: () -> Unit) {
         if (state.locked) ActionRow("Save it without a password from now on") {
             work("saving…") { Backup.unlock(context); Backup.writeNow(context)?.let { "It could not be saved: $it" } }
         }
-        ActionRow(if (sure) "Tap again to stop backing up" else "Stop backing up") {
-            if (sure) { Backup.turnOff(context); state = Backup.state(context) }
+        ActionRow(if (sure) "Tap again to stop backing up" else "Stop backing up", danger = true) {
+            if (sure) { Backup.turnOff(context); onState(Backup.state(context)) }
             sure = !sure
         }
     } else {
         Said(
-            "Your nights exist only on this phone. Keep a copy in your Google Drive, and the app saves it " +
-                "again by itself about once a day."
+            "Keep a copy in your Google Drive. The app saves it again by itself about once a day."
         )
         Said(
             "Android opens its file picker. Tap the menu at the top left, choose Drive, pick a folder, and tap Save.",
@@ -181,11 +227,11 @@ private fun BackupPart(onRestored: () -> Unit) {
         val ready = !lock || (password.length >= Sealed.MIN_PASSWORD && password == again)
         if (lock) {
             Said("Write the password down. Without it nobody can open the backup, you included.", strong = true)
-            Secret("password, at least ${Sealed.MIN_PASSWORD} characters", password) { password = it }
-            Secret("the same password again", again) { again = it }
+            Secret("Password, at least ${Sealed.MIN_PASSWORD} characters", password) { password = it }
+            Secret("The same password again", again) { again = it }
             if (again.isNotEmpty() && password != again) Said("The two are not the same yet.", strong = true)
         }
-        if (ready) BigButton("Save to Google Drive", enabled = true) {
+        BigButton("Save to Google Drive", enabled = ready) {
             if (lock) createLocked.launch(Backup.LOCKED_NAME) else create.launch(Backup.FILE_NAME)
         }
         ActionRow(if (lock) "No password after all" else "Lock it with a password too (optional)") {
@@ -205,7 +251,8 @@ internal fun CompanionPart() {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         on = Companion.on(context)
     }
-    Rule("sync in the background")
+    Folded("Sync in the background", if (on) "On" else "Now and then. Turn it on to let long ones finish.") {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     Said(
         if (on) "On. Android lets the app finish a sync in the background, app open or not."
         else "The app syncs when it hears the ring, and every few hours. Android may cut a long one " +
@@ -225,35 +272,19 @@ internal fun CompanionPart() {
             )
         }
     }
+    }
+    }
 }
 
 @Composable
 private fun ReminderPart() {
     val context = LocalContext.current
-    Rule("tell me")
+    Rule("notifications")
     for (reminder in Reminder.entries) {
         var on by remember { mutableStateOf(Reminders.isOn(context, reminder)) }
-        Row(
-            Modifier.fillMaxWidth()
-                .clickable(role = Role.Switch, onClickLabel = if (on) "turn off" else "turn on") {
-                    on = !on
-                    Reminders.set(context, reminder, on)
-                }
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(reminder.title, fontFamily = Obs.mono, fontSize = 13.sp, color = Obs.colors.ink)
-                Said(reminder.about)
-            }
-            Text(
-                if (on) "on" else "off",
-                fontFamily = Obs.mono, fontSize = 13.sp, color = if (on) Obs.colors.good else Obs.colors.muted,
-            )
-        }
+        Toggle(reminder.title, reminder.about, on) { on = it; Reminders.set(context, reminder, it) }
     }
-    ActionRow("Android's notification settings") {
+    ActionRow("Android's notification settings", go = true) {
         context.startActivity(
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
@@ -266,8 +297,9 @@ internal fun Said(text: String, strong: Boolean = false) = Text(
     text,
     Modifier.fillMaxWidth(),
     fontFamily = Obs.prose,
-    fontSize = 13.sp,
-    color = if (strong) Obs.colors.ink else Obs.colors.muted,
+    fontSize = 14.sp,
+    lineHeight = 19.sp,
+    color = if (strong) Obs.colors.ink else Obs.colors.ink2,
 )
 
 @Composable
@@ -276,24 +308,16 @@ private fun Secret(label: String, value: String, onChange: (String) -> Unit) {
     var shown by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
+            Text(label, Modifier.weight(1f), fontFamily = Obs.prose, fontSize = 14.sp, color = colors.ink2)
             Text(
-                if (shown) "hide" else "show",
-                Modifier.clickable { shown = !shown }.padding(8.dp),
-                fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2,
+                if (shown) "Hide" else "Show",
+                Modifier.clickable { shown = !shown }.padding(horizontal = 12.dp, vertical = 14.dp),
+                fontFamily = Obs.prose, fontSize = 14.sp, color = colors.ink,
             )
         }
-        BasicTextField(
-            value = value,
-            onValueChange = onChange,
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
-            textStyle = TextStyle(fontFamily = Obs.mono, fontSize = 16.sp, color = colors.ink),
-            cursorBrush = SolidColor(colors.ink),
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label }
-                .background(colors.rule.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
-                .padding(horizontal = 12.dp, vertical = 14.dp),
+        Field(
+            value, onChange, label, Modifier.fillMaxWidth(), keyboard = KeyboardOptions(keyboardType = KeyboardType.Password),
+            shownAs = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
         )
     }
 }

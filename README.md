@@ -43,14 +43,17 @@ What that means for you:
   key is on the phone before the ring sees it.
 - **Sync by itself**, with the app closed and the screen off, when the ring comes near.
 - **Your pulse now.** One button, and the ring sends every heartbeat live for a minute.
-- **A breathing exercise.** Set the seconds for in, hold, out and hold, follow the circle, and see your pulse ride on your
-  breath. Pulse and HRV are measured for a minute before and a minute after, and kept so you can compare sessions.
+- **A breathing exercise.** Calm, even, box or your own seconds for in, hold, out and hold. Follow the circle and see your
+  pulse ride on your breath. Pulse and HRV are measured for a minute before and a minute after, and kept so you can compare sessions.
 - **A day, down to the last hour.** Pulse, HRV, skin temperature and blood oxygen on a timeline you can drag and pinch.
 - **HRV over time.** The average of the whole night, every night: the weekly line, your usual range, this week
   against the last, 30 days against the 30 before and against a year ago, by month and by weekday.
 - **Backup to one file** in Google Drive or wherever you keep files, with a password if you want one.
 - **Every night on its own clock**, so a trip across time zones does not move old nights.
 - **A quiet morning message** and a low-battery warning, if you turn them on.
+- **Steps and spells on the move.** An estimate of your steps, and every stretch of ten minutes or more at a brisk walk or
+  harder. The ring does not say how many steps you took or what you were doing, so the app does not claim to know.
+- **Light or dark**, whatever the phone is set to, with outlines and text checked against the WCAG contrast limits.
 
 ## Get it
 

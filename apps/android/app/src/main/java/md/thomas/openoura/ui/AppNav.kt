@@ -193,6 +193,8 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
         )
 
         Route.Settings -> SettingsScreen(
+            ring = ring,
+            onOpenRing = { go(Route.Sync) },
             onOpenProfile = { go(Route.Profile) },
             onRestored = {
                 ring.reread()

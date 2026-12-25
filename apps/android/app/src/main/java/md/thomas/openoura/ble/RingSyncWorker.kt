@@ -43,7 +43,7 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // Promote to a foreground service up front so the ongoing notification shows for the
         // whole run and the drain is not killed when the app leaves the foreground.
         runCatching { setForeground(getForegroundInfo()) }
-            .onFailure { log("sync", "setForeground failed ($it) — continuing without it") }
+            .onFailure { log("sync", "setForeground failed ($it), continuing without it") }
 
         // The engine's onStatus fires synchronously — sometimes from a tokio callback thread
         // — so it can't call the suspending setProgress directly. Funnel status lines through

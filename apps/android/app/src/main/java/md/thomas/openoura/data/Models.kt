@@ -121,6 +121,12 @@ data class Profile(
     @SerialName("ring_size") val ringSize: Double? = null,
 )
 
+/** Ten minutes or more on the move. [start] is HH:MM on the wearer's clock. */
+@Serializable
+data class ActivitySpell(val start: String, val minutes: Int, val vigorous: Boolean = false) {
+    val label: String get() = if (vigorous) "Vigorous activity" else "Moderate activity"
+}
+
 /** A detected activity session (on-device automatic_activity_detection). */
 @Serializable
 data class WorkoutSession(
@@ -220,6 +226,8 @@ data class Summary(
     val vitals: Vitals = Vitals(),
     /** date → 96 × 15-min mean MET-above-rest */
     @SerialName("activity_profile") val activityProfile: Map<String, List<Double>> = emptyMap(),
+    /** date → stretches on the move, found in the minute-by-minute MET; what they were is not known */
+    @SerialName("activity_spells") val activitySpells: Map<String, List<ActivitySpell>> = emptyMap(),
     /** date → steps / active-kcal / total-kcal */
     @SerialName("activity_daily") val activityDaily: Map<String, DailyStat> = emptyMap(),
     val profile: Profile? = null,
@@ -315,9 +323,18 @@ enum class VitalKind {
     val title: String
         get() = when (this) {
             HRV -> "nightly hrv"
-            HEART_RATE -> "heart rate"
+            HEART_RATE -> "resting pulse"
             TEMP -> "skin temp"
             OXYGEN -> "blood o₂"
+        }
+
+    /** The page about it, which holds the day as well as the nights. */
+    val heading: String
+        get() = when (this) {
+            HRV -> "HRV"
+            HEART_RATE -> "Pulse"
+            TEMP -> "Skin temperature"
+            OXYGEN -> "Blood oxygen"
         }
 
     val unit: String

@@ -17,6 +17,7 @@ pub mod research_export;
 pub mod ring_time;
 pub mod signals;
 pub mod sleep_score;
+pub mod spells;
 pub mod symptoms;
 
 /// An unanchored ring-clock epoch at least this long is worth a warning.
@@ -2824,6 +2825,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
     // minute by minute: averaged over a quarter of an hour first, a brisk ten-minute walk is gone.
     let mut effort: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
     let mut met_min: std::collections::BTreeMap<i64, f64> = Default::default();
+    let mut met_abs: std::collections::BTreeMap<i64, f64> = Default::default();
     let weight = demo.weight_kg;
     // Resting daily expenditure via ecore's Schofield BMR (by age band + sex), instead
     // of the old flat `weight × 24` approximation. Added to active kcal for total kcal.
@@ -2873,6 +2875,9 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
                     let e = daily.entry(key).or_insert((0.0, 0.0));
                     e.0 += (mv - 1.0).max(0.0) * weight / 60.0;
                     e.1 += step_rate;
+                    // The highest, not the sum: the same minute can be sent twice.
+                    let highest = met_abs.entry((local / 60.0).floor() as i64).or_insert(mv);
+                    *highest = highest.max(mv);
                     *met_min.entry((local / 60.0).floor() as i64).or_insert(0.0) +=
                         (mv - 1.0).max(0.0);
                 }
@@ -2924,6 +2929,21 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         })
         .collect::<serde_json::Map<_, _>>()
         .into();
+    let mut activity_spells: serde_json::Map<String, Value> = Default::default();
+    for spell in spells::spells(&met_abs) {
+        let (y, mo, dd) = civil(spell.start.div_euclid(1440));
+        let minute = spell.start.rem_euclid(1440);
+        let day = activity_spells
+            .entry(format!("{y:04}-{mo:02}-{dd:02}"))
+            .or_insert_with(|| json!([]));
+        if let Some(list) = day.as_array_mut() {
+            list.push(json!({
+                "start": format!("{:02}:{:02}", minute / 60, minute % 60),
+                "minutes": spell.minutes,
+                "vigorous": spell.vigorous(),
+            }));
+        }
+    }
     let activity_profile: Value = prof_sum
         .iter()
         .map(|(k, sums)| {
@@ -3217,6 +3237,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         "fitness": { "vo2max": (vo2max * 10.0).round() / 10.0 },
         "activity": activity,
         "activity_profile": activity_profile,
+        "activity_spells": activity_spells,
         "activity_daily": activity_daily,
         "vitals": {
             "hrv": trend(&hrv_stat),

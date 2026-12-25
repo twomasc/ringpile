@@ -14,12 +14,13 @@ import md.thomas.openoura.data.BreathBook
 import md.thomas.openoura.data.BreathPlan
 import md.thomas.openoura.data.BreathSession
 import md.thomas.openoura.data.Rhythm
-import md.thomas.openoura.data.ActivitySpell
-import md.thomas.openoura.data.Move
+import md.thomas.openoura.data.MoveBook
+import md.thomas.openoura.data.SleepBook
 import md.thomas.openoura.data.RingFeature
 import md.thomas.openoura.store.FeatureStore
 import md.thomas.openoura.store.BreathStore
 import md.thomas.openoura.store.MoveStore
+import md.thomas.openoura.store.SleepStore
 import md.thomas.openoura.diag.Diagnostics.log
 import md.thomas.openoura.store.DB
 import md.thomas.openoura.store.Prefs
@@ -70,6 +71,7 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
         lastSuccessfulSyncAtMs = Prefs.of(context).getLong(Prefs.LAST_SUCCESSFUL_SYNC_AT, 0L).takeIf { it > 0 }
         breathBook = BreathStore.load(context)
         moves = MoveStore.load(context)
+        sleeps = SleepStore.load(context)
     }
 
     private fun onWorkInfos(infos: List<WorkInfo>) {
@@ -181,9 +183,19 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
     var moves by mutableStateOf(MoveStore.load(app))
         private set
 
-    fun say(day: String, spell: ActivitySpell, move: Move?) {
-        moves = moves.say(day, spell, move)
-        MoveStore.save(context, moves)
+    /** The core counts by the answers, so the summary has to be worked out again after either of these. */
+    fun say(book: MoveBook) {
+        moves = book
+        MoveStore.save(context, book)
+    }
+
+    /** What the sleeps really were, as told. */
+    var sleeps by mutableStateOf(SleepStore.load(app))
+        private set
+
+    fun say(book: SleepBook) {
+        sleeps = book
+        SleepStore.save(context, book)
     }
 
     /** The ring is told at the next sync, so one is asked for at once. */

@@ -1,6 +1,7 @@
 package md.thomas.openoura.ui
 
 import md.thomas.openoura.data.MoveBook
+import md.thomas.openoura.data.SleepBook
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +48,7 @@ fun TodayCard(
     onSleep: () -> Unit,
     onActivity: () -> Unit,
     moves: MoveBook = MoveBook(),
+    sleeps: SleepBook = SleepBook(),
     modifier: Modifier = Modifier,
 ) {
     val colors = Obs.colors
@@ -70,7 +72,7 @@ fun TodayCard(
         ) {
             BigLine(
                 value = if (metrics != null) fmtMinutes(metrics.asleepMin) else fmtHours(night?.inBedH),
-                unit = if (metrics != null) "asleep" else "in bed",
+                unit = if (metrics != null || night == null) "asleep" else "in bed",
                 aside = night?.let { "${it.start ?: "—"} → ${it.end ?: "—"}" },
             )
             val stages = night?.stages
@@ -84,7 +86,8 @@ fun TodayCard(
             } else if (night?.efficiency != null) {
                 ObsStat("efficiency", "${night.efficiency!!.roundToInt()}%")
             } else if (night == null) {
-                EmptyNote("No sleep recorded for this morning.")
+                val said = sleeps.on(day)
+                if (said.isEmpty()) EmptyNote("No sleep recorded for this morning.") else for (a in said) EmptyNote(awakeSaid(a))
             }
         }
 
@@ -108,7 +111,7 @@ fun TodayCard(
             // The longest ones, in the order they came.
             if (sessions.isEmpty()) {
                 val spells = s.activitySpells[day].orEmpty()
-                for (w in spells.sortedByDescending { it.minutes }.take(3).sortedBy { it.start }) SessionRow(moves.of(day, w)?.label ?: w.label, w.minutes, w.start)
+                for (w in spells.sortedByDescending { it.minutes }.take(3).sortedBy { it.start }) moves.of(day, w).let { SessionRow(it?.move?.label ?: w.label, it?.saidMinutes ?: w.minutes, it?.saidStart ?: w.start) }
             }
         }
     }

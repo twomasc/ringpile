@@ -1,6 +1,7 @@
 package md.thomas.openoura.ui
 
 import md.thomas.openoura.data.MoveBook
+import md.thomas.openoura.data.SleepBook
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,6 +63,7 @@ fun RootScreen(
     lastSyncAtMs: Long?,
     profileKnown: Boolean,
     moves: MoveBook,
+    sleeps: SleepBook,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -142,6 +144,7 @@ fun RootScreen(
                     onSleep = { onOpenDay(today, true) },
                     onActivity = { onOpenDay(today, false) },
                     moves = moves,
+                    sleeps = sleeps,
                 )
             }
         }

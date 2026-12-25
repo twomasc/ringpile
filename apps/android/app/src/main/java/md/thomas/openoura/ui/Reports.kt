@@ -5,6 +5,14 @@ import androidx.compose.ui.semantics.Role
 import md.thomas.openoura.data.ActivitySpell
 import md.thomas.openoura.data.Move
 import md.thomas.openoura.data.MoveBook
+import md.thomas.openoura.data.Awake
+import md.thomas.openoura.data.AwakeLabel
+import md.thomas.openoura.data.SleepBook
+import md.thomas.openoura.data.clock
+import md.thomas.openoura.data.minuteOf
+import android.app.TimePickerDialog
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -94,7 +102,9 @@ fun DayReportScreen(
     day: String,
     startOnSleep: Boolean,
     moves: MoveBook,
-    onSay: (ActivitySpell, Move?) -> Unit,
+    sleeps: SleepBook,
+    onMoves: (MoveBook) -> Unit,
+    onSleeps: (SleepBook) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -125,17 +135,87 @@ fun DayReportScreen(
                 if (night == null) {
                     item { EmptyNote("No sleep recorded for this morning.") }
                 } else {
-                    item { SleepReport(s, night) }
+                    item { SleepReport(s, night) { CorrectSleep(night, day, sleeps, onSleeps) } }
+                }
+                val others = s.otherSleepOn(day)
+                if (others.isNotEmpty()) item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Rule("other sleep this day")
+                        for (o in others) {
+                            ObsStat("${o.start} → ${o.end}", o.metrics?.let { "${fmtMinutes(it.asleepMin)} asleep" } ?: "${fmtHours(o.inBedH)} in bed")
+                            CorrectSleep(o, day, sleeps, onSleeps)
+                        }
+                    }
+                }
+                val awake = sleeps.on(day)
+                if (awake.isNotEmpty()) item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Rule("not sleep")
+                        for (a in awake) {
+                            Said(awakeSaid(a), strong = true)
+                            ActionRow("It was sleep after all") { onSleeps(sleeps.takeBack(a)) }
+                        }
+                        Said("Left out of your sleep, HRV, sleep debt and readiness. The guess is kept beside your answer, so the app can get better at it.")
+                    }
                 }
             } else {
-                item { ActivityReport(s, day, moves, onSay) }
+                item { ActivityReport(s, day, moves, onMoves) }
             }
         }
     }
 }
 
+internal fun awakeSaid(a: AwakeLabel): String = "You were awake from ${a.start} to ${a.end}: ${a.doing.label.lowercase().replace("tv", "TV")}."
+
+/** The phone's own clock face for an HH:MM. */
 @Composable
-fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier) {
+private fun rememberClockAsk(): (String, (String) -> Unit) -> Unit {
+    val context = LocalContext.current
+    val theme = if (Obs.colors.paper.luminance() < 0.5f) android.R.style.Theme_DeviceDefault_Dialog_Alert else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+    return { now, onSet ->
+        val minute = if (now.contains(':')) minuteOf(now) else 0
+        TimePickerDialog(context, theme, { _, h, m -> onSet(clock(h * 60 + m)) }, minute / 60, minute % 60, true).show()
+    }
+}
+
+/** The two ends of a guess, each to be put right. */
+@Composable
+private fun Ends(began: String, from: String, ended: String, to: String, onFrom: (String) -> Unit, onTo: (String) -> Unit) {
+    val ask = rememberClockAsk()
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ActionRow("$began $from", modifier = Modifier.weight(1f)) { ask(from, onFrom) }
+        ActionRow("$ended $to", modifier = Modifier.weight(1f)) { ask(to, onTo) }
+    }
+}
+
+/** A guess about sleep, to be put right: when it began, when it ended, or that it was none. */
+@Composable
+private fun CorrectSleep(sleep: NightRow, day: String, sleeps: SleepBook, onSleeps: (SleepBook) -> Unit) {
+    if (sleep.startUnix == null || sleep.endUnix == null) return
+    var open by remember(day) { mutableStateOf(false) }
+    var refused by remember(sleep) { mutableStateOf(false) }
+    val corrected = sleeps.timesOf(sleep)
+    fun put(book: SleepBook) { if (book == sleeps) refused = true else onSleeps(book) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (corrected != null) Said("Corrected by you. The app guessed ${corrected.start} to ${corrected.end}.")
+        ActionRow(if (open) "Done" else "Not right? Correct it") { open = !open }
+        if (!open) return@Column
+        Said("Tap a time that is wrong.", strong = true)
+        Ends(
+            "Began", sleep.start.orEmpty(), "Woke", sleep.end.orEmpty(),
+            onFrom = { put(sleeps.correct(day, sleep, start = it)) }, onTo = { put(sleeps.correct(day, sleep, end = it)) },
+        )
+        if (refused) Said("That would be less than half an hour or more than 20 hours, so nothing was changed.")
+        if (corrected != null) ActionRow("Back to the app's guess") { onSleeps(sleeps.takeBack(sleep)) }
+        Said("Or were you awake? Then say what you were doing.", strong = true)
+        for (two in Awake.entries.chunked(2)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (doing in two) ActionRow(doing.label, modifier = Modifier.weight(1f)) { onSleeps(sleeps.say(day, sleep, doing)) }
+        }
+    }
+}
+
+@Composable
+fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier, correct: @Composable () -> Unit = {}) {
     val colors = Obs.colors
     // The core's own figures, from the whole hypnogram. Recomputing them from the 120 cells the
     // chart draws lost every short awakening. Only a build with its own models does it here.
@@ -162,6 +242,7 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier) {
                 (night.start ?: "-") to "bedtime",
             )
         )
+        correct()
 
         night.sleepScore?.score?.let { score ->
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -269,7 +350,9 @@ private fun StageLegend() {
 
 /** A spell that opens to the question of what it was. */
 @Composable
-private fun SpellRow(spell: ActivitySpell, move: Move?, onSay: (Move?) -> Unit) {
+private fun SpellRow(spell: ActivitySpell, day: String, moves: MoveBook, onMoves: (MoveBook) -> Unit) {
+    val said = moves.of(day, spell)
+    val move = said?.move
     var open by remember(spell.start) { mutableStateOf(false) }
     Column {
         Row(
@@ -278,21 +361,29 @@ private fun SpellRow(spell: ActivitySpell, move: Move?, onSay: (Move?) -> Unit) 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SessionRow(move?.label ?: spell.label, spell.minutes, spell.start, Modifier.weight(1f))
+            SessionRow(move?.label ?: spell.label, said?.saidMinutes ?: spell.minutes, said?.saidStart ?: spell.start, Modifier.weight(1f))
             Chevron(open)
         }
-        if (open) Segmented(
-            options = Move.entries.map { it.label },
-            selectedIndex = move?.ordinal ?: -1,
-            // The chosen one again takes the answer back.
-            onSelect = { onSay(Move.entries[it].takeIf { m -> m != move }) },
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
+        if (open) Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val kinds = Move.entries - Move.NOTHING
+            Segmented(
+                options = kinds.map { it.label },
+                selectedIndex = kinds.indexOf(move),
+                onSelect = { onMoves(moves.say(day, spell, kinds[it])) },
+            )
+            val from = said?.from ?: spell.start
+            Ends(
+                "From", from, "To", said?.until ?: clock(minuteOf(from) + spell.minutes),
+                onFrom = { onMoves(moves.correct(day, spell, start = it)) }, onTo = { onMoves(moves.correct(day, spell, end = it)) },
+            )
+            ActionRow("It was not exercise") { onMoves(moves.say(day, spell, Move.NOTHING)) }
+            if (said != null) ActionRow("Back to the app's guess") { onMoves(moves.say(day, spell, null)) }
+        }
     }
 }
 
 @Composable
-fun ActivityReport(s: Summary, day: String, moves: MoveBook, onSay: (ActivitySpell, Move?) -> Unit, modifier: Modifier = Modifier) {
+fun ActivityReport(s: Summary, day: String, moves: MoveBook, onMoves: (MoveBook) -> Unit, modifier: Modifier = Modifier) {
     val colors = Obs.colors
     val daily = s.activityDaily[day]
     val timeline = remember(s, day) { s.wakingActivityTimeline(day) }
@@ -330,9 +421,17 @@ fun ActivityReport(s: Summary, day: String, moves: MoveBook, onSay: (ActivitySpe
         if (spells.isNotEmpty()) {
             Rule("on the move")
             Column {
-                for (w in spells) SpellRow(w, moves.of(day, w)) { onSay(w, it) }
+                for (w in spells) SpellRow(w, day, moves, onMoves)
             }
-            EmptyNote("Ten minutes or more at the effort of a brisk walk, or harder. Tap one to say what it was: your answers are what the app can learn to tell them apart from.")
+            EmptyNote("Ten minutes or more at the effort of a brisk walk, or harder. Tap one to say what it was or when: your answers are what the app can learn from.")
+        }
+        val nothing = moves.nothingOn(day)
+        if (nothing.isNotEmpty()) {
+            Rule("not exercise")
+            for (l in nothing) {
+                Said("${l.from} to ${l.until}, as you said. Left out of your activity, steps and energy.", strong = true)
+                ActionRow("It was exercise after all") { onMoves(moves.takeBack(l)) }
+            }
         }
 
         if (sessions.isNotEmpty()) {

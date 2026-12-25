@@ -121,7 +121,7 @@ object HealthExport {
                     endTime = Instant.ofEpochSecond(end),
                     endZoneOffset = null,
                     stages = stages,
-                    metadata = Metadata.manualEntry(clientRecordId = id, clientRecordVersion = 1),
+                    metadata = Metadata.manualEntry(clientRecordId = id, clientRecordVersion = Instant.now().epochSecond),
                 )
             )
 
@@ -195,6 +195,13 @@ object HealthExport {
             }
         }
 
+        // A sleep that was none, or had other times, may have been handed over before that was said.
+        val gone = summary.correctedSleep.map { it.startDs } - summary.nights.mapNotNull { it.startDs }.toSet()
+        if (gone.isNotEmpty()) {
+            client.deleteRecords(SleepSessionRecord::class, emptyList(), gone.map { "openoura.sleep.$it" })
+            client.deleteRecords(HeartRateVariabilityRmssdRecord::class, emptyList(), gone.map { "openoura.hrv.openoura.sleep.$it" })
+            client.deleteRecords(RestingHeartRateRecord::class, emptyList(), gone.map { "openoura.rhr.openoura.sleep.$it" })
+        }
         if (records.isEmpty()) return
         // insertRecords upserts on clientRecordId, so a re-export replaces rather than
         // duplicates — the same contract as HealthKit's sync identifier.
@@ -263,6 +270,7 @@ object HealthExport {
     /** Skip redundant pushes — same idea as the iOS `fingerprint(summary)`. */
     internal fun fingerprint(s: Summary): String = buildString {
         append(s.nights.size).append('|')
+        append(s.correctedSleep.joinToString(",") { "${it.startDs}" }).append(s.nights.sumOf { it.inBedH ?: 0.0 }).append('|')
         append(s.nights.lastOrNull()?.startDs ?: 0).append('|')
         append(s.nights.count { (it.stages?.size ?: 0) > 1 }).append('|')
         append(s.activityDaily.size).append('|')

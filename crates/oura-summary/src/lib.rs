@@ -13,6 +13,7 @@
 //! `docs/clients.md`.
 
 pub mod hourly_hr;
+pub mod corrections;
 pub mod energy;
 pub mod readiness;
 pub mod research_export;
@@ -2353,6 +2354,27 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         })
         .collect();
 
+    // What the wearer says it should have been comes before anything is worked out from it.
+    let said_sleep = corrections::read_sleep(db);
+    let mut corrected_sleep: Vec<Value> = Vec::new();
+    let beds: Vec<BedPeriod> = beds
+        .into_iter()
+        .flat_map(|bed| {
+            let from = unix_s_at(bed.start_ds, bed.captured_unix);
+            let to = unix_s_at(bed.end_ds, bed.captured_unix);
+            let Some(really) = said_sleep.of(from, to) else { return vec![bed] };
+            corrected_sleep.push(json!({ "start_ds": bed.start_ds, "start_unix": from.round(), "end_unix": to.round() }));
+            really
+                .into_iter()
+                .map(|(a, b)| BedPeriod {
+                    start_ds: bed.start_ds + ((a - from) * 10.0).round() as i64,
+                    end_ds: bed.end_ds + ((b - to) * 10.0).round() as i64,
+                    ..bed
+                })
+                .collect()
+        })
+        .collect();
+
     let bedtime_overrides = read_bedtime_overrides(db);
     let mut nights: Vec<Night> = beds
         .iter()
@@ -2853,6 +2875,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
     let mut effort: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
     let mut met_min: std::collections::BTreeMap<i64, f64> = Default::default();
     let mut met_abs: std::collections::BTreeMap<i64, f64> = Default::default();
+    let said_moves = corrections::read_moves(db);
     let weight = demo.weight_kg;
     // Resting daily expenditure via ecore's Schofield BMR (by age band + sex), instead
     // of the old flat `weight × 24` approximation. Added to active kcal for total kcal.
@@ -2878,6 +2901,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
                     let mv = m.as_f64().unwrap_or(1.0);
                     let unix = unix_s_at(*ds, *cu) + i as f64 * 60.0;
                     let local = unix + zone.at(unix) * 3600.0;
+                    let (mv, on_foot) = said_moves.met((local / 60.0).floor() as i64, mv);
                     let day_idx = (local / 86400.0).floor() as i64;
                     let (y, mo, dd) = civil(day_idx);
                     let key = format!("{y:04}-{mo:02}-{dd:02}");
@@ -2886,7 +2910,9 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
                         .clamp(0.0, 95.0) as usize;
                     prof_sum.entry(key.clone()).or_insert([0.0; 96])[bucket] += (mv - 1.0).max(0.0);
                     prof_cnt.entry(key.clone()).or_insert([0; 96])[bucket] += 1;
-                    let step_rate = if mv >= 7.0 {
+                    let step_rate = if !on_foot {
+                        0.0
+                    } else if mv >= 7.0 {
                         150.0
                     } else if mv >= 2.5 {
                         105.0
@@ -3309,6 +3335,8 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         "device": device,
         "profile": demo.to_json(),
         "nights": nights_json,
+        // Sleeps as they were found, that the wearer said were none or began or ended at another time.
+        "corrected_sleep": corrected_sleep,
         "sleep_debt": sleep_debt,
         // Model-free Symptom Radar: the same four biomarkers the torch illness model
         // eats, judged against the wearer's own baseline. Same JSON shape as
@@ -4265,6 +4293,71 @@ mod tests {
         assert!(stages.contains(&1));
         assert!(stages.contains(&2));
         assert!(stages.contains(&4));
+    }
+
+    #[test]
+    fn what_the_wearer_says_comes_before_the_guess() {
+        let dir = std::env::temp_dir().join(format!("oura-corrections-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("oura.db");
+        let _ = std::fs::remove_file(&db);
+        drop(Store::open(&db).unwrap());
+        let base_unix = 1_780_000_000i64;
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let event = "INSERT INTO events (serial, tag, name, ring_timestamp, body, decoded_json, captured_unix) VALUES ('S1', ?1, ?2, ?3, ?4, ?5, ?6)";
+        let add = |tag: i64, name: &str, ds: i64, json: String| {
+            conn.execute(event, rusqlite::params![tag, name, ds, ds.to_le_bytes().to_vec(), json, base_unix + 60_000]).unwrap();
+        };
+        add(66, "time_sync", 1000, format!("{{\"unix_time\":{base_unix}}}"));
+        // An hour and a half on the sofa, two hours up, and then the night; a ride the next noon.
+        let (sofa, night) = ((10_000, 64_000), (136_000, 388_000));
+        add(80, "activity_information", 500_000, json!({ "met": vec![5.0; 30] }).to_string());
+        for (start, end) in [sofa, night] {
+            add(118, "bedtime_period", end, format!("{{\"bedtime_start_ds\":{start},\"bedtime_end_ds\":{end}}}"));
+        }
+        drop(conn);
+        let starts = |v: &Value| v["nights"].as_array().unwrap().iter().map(|n| n["start_ds"].as_i64().unwrap()).collect::<Vec<_>>();
+        let before = build_summary(&db, 0.0, &NoModelRunner).unwrap();
+        assert_eq!(starts(&before), vec![night.0, sofa.0]);
+        let film = &before["nights"][1];
+        let say = |from: &Value, to: &Value| {
+            std::fs::write(dir.join("sleep_labels.json"), json!({ "labels": [{ "from_unix": from, "to_unix": to }] }).to_string()).unwrap();
+            build_summary(&db, 0.0, &NoModelRunner).unwrap()
+        };
+        let after = say(&film["start_unix"], &film["end_unix"]);
+        assert_eq!(starts(&after), vec![night.0]);
+        assert_eq!(after["corrected_sleep"][0]["start_ds"], sofa.0);
+        // Two hours of the night: the rest of it stays.
+        let whole = &before["nights"][0];
+        let trimmed = say(&whole["start_unix"], &json!(whole["start_unix"].as_i64().unwrap() + 7200));
+        assert_eq!(starts(&trimmed), vec![night.0 + 72_000, sofa.0]);
+        assert_eq!(trimmed["nights"][0]["end_ds"], night.1);
+        // Woke an hour earlier than the ring thought.
+        let (from, to) = (whole["start_unix"].as_i64().unwrap(), whole["end_unix"].as_i64().unwrap());
+        std::fs::write(
+            dir.join("sleep_labels.json"),
+            json!({ "times": [{ "from_unix": from, "to_unix": to, "end_unix": to - 3600 }] }).to_string(),
+        )
+        .unwrap();
+        let earlier = build_summary(&db, 0.0, &NoModelRunner).unwrap();
+        assert_eq!((earlier["nights"][0]["end_ds"].as_i64(), earlier["nights"][0]["raw_end_ds"].as_i64()), (Some(night.1 - 36_000), Some(night.1)));
+        assert_eq!(starts(&earlier), vec![night.0, sofa.0]);
+
+        // Half an hour of movement: a ride takes its steps away, and nothing takes all of it.
+        let (day, spells) = before["activity_spells"].as_object().unwrap().iter().next().unwrap();
+        let steps = |v: &Value| v["activity_daily"][day]["steps"].as_f64().unwrap();
+        let active = |v: &Value| v["activity_daily"][day]["active_min"].as_i64().unwrap();
+        assert!(steps(&before) > 2000.0 && active(&before) == 30);
+        let told = |what: &str| {
+            let label = json!({ "day": day, "start": spells[0]["start"], "minutes": spells[0]["minutes"], "move": what });
+            std::fs::write(dir.join("movement.json"), json!({ "labels": [label] }).to_string()).unwrap();
+            build_summary(&db, 0.0, &NoModelRunner).unwrap()
+        };
+        let ride = told("CYCLE");
+        assert_eq!((steps(&ride), active(&ride)), (0.0, 30));
+        let nothing = told("NOTHING");
+        assert_eq!((steps(&nothing), active(&nothing), nothing["activity_spells"].get(day)), (0.0, 0, None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

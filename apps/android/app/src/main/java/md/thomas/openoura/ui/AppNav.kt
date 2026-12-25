@@ -154,6 +154,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             lastSyncAtMs = ring.lastSuccessfulSyncAtMs,
             profileKnown = profileKnown,
             moves = ring.moves,
+            sleeps = ring.sleeps,
             onOpenSettings = { go(Route.Settings) },
             modifier = base,
         )
@@ -163,7 +164,9 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             day = r.day,
             startOnSleep = r.sleep,
             moves = ring.moves,
-            onSay = { spell, move -> ring.say(r.day, spell, move) },
+            sleeps = ring.sleeps,
+            onMoves = { ring.say(it); vm.reload() },
+            onSleeps = { ring.say(it); vm.reload() },
             onBack = ::back,
             modifier = base,
         )

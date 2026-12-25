@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import md.thomas.openoura.data.BreathBook
 import md.thomas.openoura.data.FeatureState
 import md.thomas.openoura.data.MoveBook
+import md.thomas.openoura.data.SleepBook
 import md.thomas.openoura.data.RingFeature
 import md.thomas.openoura.data.Profile
 import md.thomas.openoura.data.Summary
@@ -242,6 +243,24 @@ object MoveStore {
     fun save(context: Context, book: MoveBook) {
         val tmp = File(context.filesDir, "$FILE.tmp")
         tmp.writeText(SummaryJson.encodeToString(MoveBook.serializer(), book))
+        tmp.renameTo(File(context.filesDir, FILE))
+    }
+}
+
+/** When the wearer was awake though it looked like sleep. The core reads this file, beside the database. In the backup. */
+object SleepStore {
+    const val FILE = "sleep_labels.json"
+
+    fun load(context: Context): SleepBook = try {
+        val f = File(context.filesDir, FILE)
+        if (f.exists()) SummaryJson.decodeFromString(SleepBook.serializer(), f.readText()) else SleepBook()
+    } catch (_: Exception) {
+        SleepBook()
+    }
+
+    fun save(context: Context, book: SleepBook) {
+        val tmp = File(context.filesDir, "$FILE.tmp")
+        tmp.writeText(SummaryJson.encodeToString(SleepBook.serializer(), book))
         tmp.renameTo(File(context.filesDir, FILE))
     }
 }

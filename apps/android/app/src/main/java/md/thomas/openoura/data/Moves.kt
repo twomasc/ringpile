@@ -1,32 +1,65 @@
 package md.thomas.openoura.data
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** What a stretch on the move was, said by the one who moved. */
+/** What a stretch on the move was, said by the one who moved. The core knows the names. */
 @Serializable
-enum class Move(val label: String) { WALK("Walk"), RUN("Run"), CYCLE("Cycle"), OTHER("Other") }
+enum class Move(val label: String) { WALK("Walk"), RUN("Run"), CYCLE("Cycle"), OTHER("Other"), NOTHING("Not exercise") }
 
+/** [start] and [minutes] are what was found; [saidStart] and [saidMinutes] what it should have been, when that was wrong. */
 @Serializable
-data class MoveLabel(val day: String, val start: String, val minutes: Int, val move: Move)
+data class MoveLabel(
+    val day: String,
+    val start: String,
+    val minutes: Int,
+    /** Null when only the times were corrected. */
+    val move: Move? = null,
+    @SerialName("said_start") val saidStart: String? = null,
+    @SerialName("said_minutes") val saidMinutes: Int? = null,
+) {
+    val from: String get() = saidStart ?: start
+    val long: Int get() = saidMinutes ?: minutes
+    val until: String get() = clock(minuteOf(from) + long)
+}
+
+internal fun clock(minute: Int): String = Math.floorMod(minute, 1440).let { "%02d:%02d".format(it / 60, it % 60) }
 
 /**
- * Every answer given. They are shown in place of "Moderate activity", and they are the examples
- * that telling a walk from a ride will be learned from and tried against.
+ * Every answer given. They are shown in place of the guess, the core counts by them, and they are the
+ * examples that telling a walk from a ride will be learned from and tried against.
  */
 @Serializable
 data class MoveBook(val labels: List<MoveLabel> = emptyList()) {
     /** A later sync can move the beginning of a spell a little, so the nearest answer that touches it counts. */
-    fun of(day: String, spell: ActivitySpell): Move? = touching(day, spell).minByOrNull { kotlin.math.abs(minute(it.start) - minute(spell.start)) }?.move
+    fun of(day: String, spell: ActivitySpell): MoveLabel? =
+        touching(day, spell).minByOrNull { kotlin.math.abs(minuteOf(it.start) - minuteOf(spell.start)) }
 
-    /** [move] null takes the answer back. */
+    /** What the ring took for movement and was not: the core leaves these out, so they are only here. */
+    fun nothingOn(day: String): List<MoveLabel> = labels.filter { it.day == day && it.move == Move.NOTHING }.sortedBy { it.start }
+
+    /** [move] null takes the answer back, corrected times and all. */
     fun say(day: String, spell: ActivitySpell, move: Move?): MoveBook {
+        val before = of(day, spell)
         val rest = labels - touching(day, spell).toSet()
-        return MoveBook(if (move == null) rest else rest + MoveLabel(day, spell.start, spell.minutes, move))
+        val now = move?.let { before?.copy(move = it) ?: MoveLabel(day, spell.start, spell.minutes, it) }
+        return MoveBook(rest + listOfNotNull(now))
     }
+
+    /** Other times for a spell, from HH:MM to HH:MM. Unchanged when that is no stretch of time. */
+    fun correct(day: String, spell: ActivitySpell, start: String? = null, end: String? = null): MoveBook {
+        val was = of(day, spell) ?: MoveLabel(day, spell.start, spell.minutes)
+        val from = start ?: was.from
+        val long = Math.floorMod(minuteOf(end ?: was.until) - minuteOf(from), 1440)
+        if (long !in 1..720) return this
+        return MoveBook(labels - touching(day, spell).toSet() + was.copy(saidStart = from, saidMinutes = long))
+    }
+
+    fun takeBack(label: MoveLabel) = MoveBook(labels - label)
 
     private fun touching(day: String, spell: ActivitySpell) = labels.filter {
-        it.day == day && minute(it.start) < minute(spell.start) + spell.minutes && minute(spell.start) < minute(it.start) + it.minutes
+        fun meets(start: String, minutes: Int) =
+            minuteOf(start) < minuteOf(spell.start) + spell.minutes && minuteOf(spell.start) < minuteOf(start) + minutes
+        it.day == day && (meets(it.start, it.minutes) || meets(it.from, it.long))
     }
-
-    private fun minute(hm: String): Int = hm.split(":").let { it[0].toInt() * 60 + it[1].toInt() }
 }

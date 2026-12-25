@@ -70,6 +70,8 @@ data class NightRow(
     @SerialName("bedtime_adjusted") val bedtimeAdjusted: Boolean? = null,
     val start: String? = null,
     val end: String? = null,
+    @SerialName("start_unix") val startUnix: Double? = null,
+    @SerialName("end_unix") val endUnix: Double? = null,
     @SerialName("in_bed_h") val inBedH: Double? = null,
     @SerialName("hrv_ms") val hrvMs: Double? = null,
     val rhr: Double? = null,
@@ -177,6 +179,9 @@ data class EnergyDay(
     val samples: List<Sample> get() = levels.mapIndexed { i, v -> Sample(wokeUnix + i * 900.0, v) }
 }
 
+@Serializable
+data class FoundSleep(@SerialName("start_ds") val startDs: Long)
+
 /** Ten minutes or more on the move. [start] is HH:MM on the wearer's clock. */
 @Serializable
 data class ActivitySpell(val start: String, val minutes: Int, val vigorous: Boolean = false) {
@@ -279,6 +284,8 @@ data class Summary(
     val digest: String? = null,
     val device: Device? = null,
     val nights: List<NightRow> = emptyList(),
+    /** Sleeps as they were first found, that the wearer said were none or had other times. */
+    @SerialName("corrected_sleep") val correctedSleep: List<FoundSleep> = emptyList(),
     val vitals: Vitals = Vitals(),
     /** date → 96 × 15-min mean MET-above-rest */
     @SerialName("activity_profile") val activityProfile: Map<String, List<Double>> = emptyMap(),
@@ -351,6 +358,12 @@ data class Summary(
         cands.maxByOrNull { it.inBedH ?: 0.0 }?.let { return it }
         val suffix = day.takeLast(5)
         return nights.firstOrNull { it.ymd == null && (it.date ?: "").endsWith(suffix) }
+    }
+
+    /** Sleeps that ended on [day] beside [nightForDay], in the order they came. */
+    fun otherSleepOn(day: String): List<NightRow> {
+        val main = nightForDay(day)
+        return nights.filter { wakeYmd(it) == day && it !== main }.sortedBy { it.startUnix ?: 0.0 }
     }
 
     fun workoutsOn(day: String): List<WorkoutSession> =

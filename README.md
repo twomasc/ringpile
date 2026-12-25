@@ -53,6 +53,9 @@ What that means for you:
 - **A quiet morning message** and a low-battery warning, if you turn them on.
 - **Readiness each morning**, 0 to 100, from your HRV, lowest pulse, temperature, sleep, sleep debt and yesterday's activity
   against your own last 30 nights. It is this app's own recipe, not Oura's score, and it shows what it is made of.
+- **Every guess can be put right.** Lying still in front of a film looks like sleep to a ring. Say that you were awake, or when
+  you really woke; that a walk was a ride, lasted longer, or was no exercise at all. Every number follows, you can take it back,
+  and the guess is kept beside your answer so the app can be tuned on it.
 - **Energy through the day**, 0 to 100. It starts at the morning's readiness and falls as you are awake, move, or sit still with
   a raised pulse; rest and naps give some back. Midnight to midnight, with what each quarter of an hour was:
   moving, still with a raised or a calm pulse, or asleep. It stops at the ring's newest reading. The amounts are

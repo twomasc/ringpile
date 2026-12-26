@@ -70,6 +70,7 @@ import kotlinx.coroutines.delay
 import md.thomas.openoura.backup.Backup
 import md.thomas.openoura.ble.BlePermissions
 import md.thomas.openoura.ble.Companion
+import md.thomas.openoura.ble.OwnRing
 import md.thomas.openoura.ble.RingSync
 import md.thomas.openoura.data.Summary
 import md.thomas.openoura.diag.Diagnostics
@@ -122,6 +123,7 @@ fun SyncScreen(ring: RingSync, s: Summary?, onOpenSettings: () -> Unit) {
         }
     }
     val useKey = { typed: String ->
+        if (typed != key) OwnRing.forget(context)
         RingKeyStore.save(context, typed)
         key = typed
         sync()
@@ -314,7 +316,7 @@ private fun HowToPair(ring: RingSync, onPair: () -> Unit) {
         Said("How", strong = true)
         Said(
             "1. Remove the ring in the Oura app, and uninstall that app or force-stop it.\n" +
-                "2. Forget the ring in Android's Bluetooth settings.\n" +
+                "2. Forget that ring in Android's Bluetooth settings, if it is there. Leave any other ring you use.\n" +
                 "3. Factory-reset the ring. Ring 3 or 4 on its charging dock: set the ring on " +
                 "the dock and wait two seconds. Turn the dock upside down with the ring on it " +
                 "until it lights blue, upright until red, upside down until purple, upright " +

@@ -1,5 +1,6 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -56,7 +57,7 @@ internal fun PulseCard(
     Column(Modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.fillMaxWidth().clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ObsTag(if (pulse?.busy == true) "pulse · live" else "pulse")
-            Row(verticalAlignment = Alignment.Bottom) {
+            Row(Modifier.appears(lately != null || pulse != null), verticalAlignment = Alignment.Bottom) {
                 val number = if (pulse?.busy == true) pulse.bpm?.toDouble() else last?.value
                 Text(fmt(number, 0), fontFamily = Obs.mono, fontSize = 40.sp, fontWeight = FontWeight.Medium, color = colors.ink)
                 Spacer(Modifier.width(6.dp))
@@ -73,9 +74,10 @@ internal fun PulseCard(
             if (live?.phase == LivePulse.Phase.MEASURING) {
                 val start = live.beats.first().at
                 SampleLine(live.beats, TimeWindow(start + LivePulse.SECONDS, LivePulse.SECONDS.toDouble()))
-            } else if (today.size > 1) {
-                SampleLine(today, TimeWindow(now, 24 * TimeWindow.HOUR))
-                Row(Modifier.fillMaxWidth()) {
+            } else if (lately == null || today.size > 1) {
+                val come = Modifier.appears(lately != null)
+                Box(come) { SampleLine(today, TimeWindow(now, 24 * TimeWindow.HOUR)) }
+                Row(come.fillMaxWidth()) {
                     Text("last 24 hours", Modifier.weight(1f), fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
                     Text("Zoom in ›", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.link)
                 }
@@ -86,7 +88,7 @@ internal fun PulseCard(
             LivePulse.Phase.WAITING -> Said("Connected. Hold your hand still while the ring finds your pulse…")
             LivePulse.Phase.MEASURING -> Said("${live?.beats?.size ?: 0} heartbeats. Measures for one minute.")
             LivePulse.Phase.FAILED -> pulse.problem?.let { Said(it, strong = true) }
-            else -> if (last == null) Said("No pulse from the last 24 hours yet. Sync, or measure it now.")
+            else -> if (last == null && lately != null) Said("No pulse from the last 24 hours yet. Sync, or measure it now.")
         }
         if (pulse?.busy == true) {
             if (pulse.phase != LivePulse.Phase.REACHING) ActionRow("Stop", onClick = onStop)

@@ -1,5 +1,6 @@
 package md.thomas.openoura.backup
 
+import md.thomas.openoura.R
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -16,6 +17,7 @@ import kotlinx.serialization.Serializable
 import md.thomas.openoura.ble.SyncEngine
 import md.thomas.openoura.data.SummaryJson
 import md.thomas.openoura.diag.Diagnostics.log
+import md.thomas.openoura.ble.OwnRing
 import md.thomas.openoura.store.Crypto
 import md.thomas.openoura.store.BreathStore
 import md.thomas.openoura.store.MoveStore
@@ -59,9 +61,9 @@ object Backup {
     private val SIDECARS = listOf(BreathStore.FILE, MoveStore.FILE, SleepStore.FILE, "profile.json", "feature_modes.json", "bedtime_overrides.json")
 
     const val MIME = "application/zip"
-    const val FILE_NAME = "ringpile-backup.zip"
+    fun fileName(context: Context) = context.getString(R.string.backup_name) + ".zip"
     const val LOCKED_MIME = "application/octet-stream"
-    const val LOCKED_NAME = "ringpile-backup.oura"
+    fun lockedName(context: Context) = context.getString(R.string.backup_name) + ".oura"
 
     /** Where a backup lies, as far as it matters for whether it survives the phone. */
     enum class Place { DRIVE, THIS_PHONE, ELSEWHERE }
@@ -282,7 +284,10 @@ object Backup {
             val restored = File(room, name)
             if (restored.exists()) restored.copyTo(File(context.filesDir, name), overwrite = true)
         }
-        about.ringKey?.takeIf(::isValidRingKey)?.let { RingKeyStore.save(context, it) }
+        about.ringKey?.takeIf(::isValidRingKey)?.let {
+            if (it != RingKeyStore.load(context)) OwnRing.forget(context)
+            RingKeyStore.save(context, it)
+        }
         val zones = ZoneLog.parse(about.zones)
         if (zones.isNotEmpty()) ZoneLog.save(context, zones)
         ZoneLog.note(context)

@@ -1,5 +1,9 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.res.stringResource
+import md.thomas.openoura.R
 import md.thomas.openoura.data.MoveBook
 import md.thomas.openoura.data.SleepBook
 import androidx.compose.foundation.background
@@ -86,10 +90,11 @@ fun RootScreen(
     val context = LocalContext.current
     // The front page is about the last day. A night reaches further back than that when it has just ended.
     var now by remember { mutableDoubleStateOf(System.currentTimeMillis() / 1000.0) }
-    var lately by remember { mutableStateOf<Signals?>(null) }
+    var lately by remember { mutableStateOf(LastRead.of(s)?.signals) }
     LaunchedEffect(s, pulse?.busy) {
         val at = System.currentTimeMillis() / 1000.0
-        lately = withContext(Dispatchers.IO) { Core.signals(context, at - 44 * TimeWindow.HOUR, at) }
+        val reach = TimeWindow(at, 44 * TimeWindow.HOUR)
+        lately = withContext(Dispatchers.IO) { Core.signals(context, reach.start, reach.end) }.also { LastRead.keep(s, it, reach) }
         now = at
     }
 
@@ -117,7 +122,16 @@ fun RootScreen(
         }
 
         if (s == null) {
-            item { EmptyNote("Loading…") }
+            item {
+                val block = breathing()
+                Column(Modifier.clearAndSetSemantics { contentDescription = "Reading your nights" }, verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    for (high in listOf(150, 190, 120)) Column(Modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Placeholder(block) { ObsTag("measurements") }
+                        Placeholder(block) { Text("000", fontFamily = Obs.mono, fontSize = 40.sp) }
+                        Placeholder(block) { Box(Modifier.fillMaxWidth().height((high / 2).dp)) }
+                    }
+                }
+            }
             return@LazyColumn
         }
 
@@ -252,7 +266,7 @@ private fun Header(
         // Wraps: at a large font size the name takes the line, and the two buttons the next.
         FlowRow(Modifier.fillMaxWidth()) {
             Text(
-                "Ringpile",
+                stringResource(R.string.app_name),
                 Modifier.align(Alignment.CenterVertically).weight(1f),
                 fontFamily = Obs.serif,
                 fontSize = 26.sp,
@@ -332,6 +346,7 @@ private fun VitalsGrid(s: Summary, lately: Signals?, now: Double, onOpenVital: (
                         deltaGoodWhenPositive = kind.goodWhenPositive,
                         samples = remember(lately, kind, window) { lately?.of(kind).orEmpty().filter { window?.shows(it.at) == true } },
                         window = window,
+                        waiting = lately == null,
                         pad = if (kind == VitalKind.TEMP) 0.1 else 2.0,
                         offsetAt = offsetAt,
                         onClick = { onOpenVital(kind) },

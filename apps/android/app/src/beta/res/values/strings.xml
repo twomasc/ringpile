@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Ringpile beta</string>
+    <string name="backup_name" translatable="false">ringpile-beta-backup</string>
+</resources>

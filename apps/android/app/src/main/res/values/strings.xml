@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Ringpile</string>
+    <!-- The beta has its own, or its backup would take the place of the real one. -->
+    <string name="backup_name" translatable="false">ringpile-backup</string>
 </resources>

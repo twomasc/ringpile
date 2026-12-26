@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same in one colour, for themed icons: the letters are holes in the band. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group>
+        <clip-path android:pathData="M0,0h108v60h-108z" />
+        <path
+            android:strokeColor="#000000"
+            android:strokeWidth="7"
+            android:fillColor="#00000000"
+            android:pathData="M54,32 a22,22 0 1,0 0.1,0 z" />
+    </group>
+    <path android:fillColor="#000000" android:fillType="evenOdd" android:pathData="M0,62h108v19h-108zM36.6,66.5h5.4l1.6,1.6v2.2l-1.2,1.2 1.2,1.2v2.2l-1.6,1.6h-5.4zM38.7,68.5h2.8v2h-2.8zM38.7,72.5h2.8v2h-2.8zM45.8,66.5h6.4v2.1h-4.3v1.9h3.7v2h-3.7v1.9h4.3v2.1h-6.4zM54,66.5h7.4v2.1h-2.65v7.9h-2.1v-7.9h-2.65zM65.5,66.5h2.4l2.9,10h-2.2l-0.6,-2.2h-2.6l-0.6,2.2h-2.2zM66.7,69.4l0.8,3h-1.6z" />
+</vector>

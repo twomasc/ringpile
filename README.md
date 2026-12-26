@@ -69,6 +69,7 @@ What that means for you:
   this app's own judgement, not a measurement.
 - **Steps and spells on the move.** An estimate of your steps, and every stretch of ten minutes or more at a brisk walk or
   harder. The ring does not say how many steps you took or what you were doing, so the app does not claim to know.
+- **More than one ring on a phone.** The app knows its own and leaves the others alone.
 - **Celsius or Fahrenheit**, following the phone's own setting.
 - **Sleep stages your way**: lines with awake at the top, or bars that grow with the depth. Choose in Settings, and every night is drawn so.
 - **Light or dark**, whatever the phone is set to, with outlines and text checked against the WCAG contrast limits, and made to be read with large text.
@@ -91,6 +92,7 @@ You need a Mac with the Android SDK and NDK, JDK 21 and Rust:
 cd apps/android
 ./build-mac.sh                      # the Rust core
 ./gradlew :app:assembleLiteDebug    # the app
+./gradlew :app:assembleLiteBeta     # the same beside it, as "Ringpile beta", with its own data and its own ring
 ```
 
 More in [apps/android](apps/android/README.md).

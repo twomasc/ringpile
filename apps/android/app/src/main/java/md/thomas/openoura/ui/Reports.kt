@@ -183,7 +183,13 @@ fun DayReportScreen(
                     }
                 }
                 if (night == null && loading) {
-                    item { EmptyNote("Reading…") }
+                    item {
+                        val block = breathing()
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Placeholder(block) { Text("00:00 → 00:00", fontFamily = Obs.mono, fontSize = 26.sp) }
+                            repeat(4) { Placeholder(block) { Box(Modifier.fillMaxWidth().height(56.dp)) } }
+                        }
+                    }
                 } else if (night == null) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

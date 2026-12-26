@@ -1,5 +1,10 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -100,6 +105,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: 
     val route = Route.parse(trail.last())
     // Every page on the way stands as it was left when one comes back to it: how far down, and what was open.
     val places = rememberSaveableStateHolder()
+    val layer = remember { floatArrayOf(0f) } // the newest page on top, also on the way back
     fun place(step: Int) = "$step ${trail[step]}"
     fun cutTo(size: Int) {
         for (step in size until trail.size) places.removeState(place(step))
@@ -184,8 +190,17 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: 
     if (empty || (route == Route.SleepDebt && s?.sleepDebt == null)) LaunchedEffect(route) { back() }
 
     CompositionLocalProvider(LocalHow provides { go(Route.Explain(it)) }) {
-    places.SaveableStateProvider(place(trail.lastIndex)) {
-    when (val r = route) {
+    // The next page comes up over the one before, which stays until it is covered: no empty moment between them.
+    AnimatedContent(
+        targetState = place(trail.lastIndex),
+        transitionSpec = {
+            ContentTransform(fadeIn(tween(160)), ExitTransition.KeepUntilTransitionsFinished, ++layer[0], sizeTransform = null)
+        },
+        label = "page",
+    ) { here ->
+    Box(Modifier.fillMaxSize().background(colors.paper)) {
+    places.SaveableStateProvider(here) {
+    when (val r = Route.parse(here.substringAfter(' '))) {
         Route.Home -> PullToRefreshBox(
             isRefreshing = pulled, onRefresh = ::syncFromHere, state = pull,
             indicator = { PullToRefreshDefaults.Indicator(pull, pulled, Modifier.align(Alignment.TopCenter), containerColor = colors.raised, color = colors.ink) },
@@ -292,6 +307,8 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: 
             healthNote = healthNote,
             onBack = ::back,
         )
+    }
+    }
     }
     }
     }

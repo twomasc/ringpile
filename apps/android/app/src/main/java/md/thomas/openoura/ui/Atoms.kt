@@ -103,6 +103,8 @@ internal fun VitalCell(
     deltaGoodWhenPositive: Boolean = true,
     samples: List<Sample> = emptyList(),
     window: TimeWindow? = null,
+    /** The measurements are still being read: keep their room. */
+    waiting: Boolean = false,
     pad: Double = 2.0,
     offsetAt: (Double) -> Double = { 0.0 },
     onClick: () -> Unit,
@@ -119,9 +121,10 @@ internal fun VitalCell(
             Text(unit, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
         }
         Text(about, fontFamily = Obs.prose, fontSize = 12.sp, color = colors.tone(delta, deltaGoodWhenPositive).let { if (it == colors.chart) colors.ink2 else it })
-        if (window != null && samples.size > 1) {
-            SampleLine(samples, window, 44.dp, pad)
-            Row(Modifier.fillMaxWidth()) {
+        if (window != null && (waiting || samples.size > 1)) {
+            val come = Modifier.appears(!waiting)
+            Box(come) { SampleLine(samples, window, 44.dp, pad) }
+            Row(come.fillMaxWidth()) {
                 Text(hm(window.start, offsetAt(window.start)), Modifier.weight(1f), fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
                 Text(hm(window.end, offsetAt(window.end)), fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
             }

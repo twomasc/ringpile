@@ -1,5 +1,21 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.animation.core.animate
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -139,7 +155,8 @@ object Obs {
 
 @Composable
 fun OpenOuraTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalObsColors provides if (dark) DarkColors else LightColors, content = content)
+    val colors = if (dark) DarkColors else LightColors
+    CompositionLocalProvider(LocalObsColors provides colors, LocalIndication provides Touched(colors.edge), content = content)
 }
 
 /** `.obsCard()` from Theme.swift: paper fill, 1px hairline, 10dp radius. */
@@ -151,4 +168,46 @@ fun Modifier.obsCard(padding: Dp = Obs.cardPadding, radius: Dp = Obs.cardRadius)
         .background(c.paper, shape)
         .border(BorderStroke(1.dp, c.rule), shape)
         .padding(padding)
+}
+
+/**
+ * What a finger on anything that can be tapped looks like: it lights up at once, and lets go slowly
+ * enough for the shortest tap to be seen. One grey does for paper and for ink, in light and in dark.
+ */
+private data class Touched(val color: Color) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = Node(interactionSource, color)
+
+    private class Node(private val source: InteractionSource, private val color: Color) : Modifier.Node(), DrawModifierNode {
+        private var touch = 0f
+        private var focused = false
+
+        private fun show(strength: Float) { touch = strength; invalidateDraw() }
+
+        override fun onAttach() {
+            coroutineScope.launch {
+                var fading: Job? = null
+                source.interactions.collect { what ->
+                    when (what) {
+                        is PressInteraction.Press -> { fading?.cancel(); show(1f) }
+                        is PressInteraction.Release, is PressInteraction.Cancel ->
+                            fading = launch { animate(1f, 0f, animationSpec = tween(280)) { now, _ -> show(now) } }
+                        is FocusInteraction.Focus -> { focused = true; invalidateDraw() }
+                        is FocusInteraction.Unfocus -> { focused = false; invalidateDraw() }
+                    }
+                }
+            }
+        }
+
+        override fun ContentDrawScope.draw() {
+            drawContent()
+            val strength = maxOf(touch, if (focused) 0.6f else 0f) * 0.34f
+            if (strength <= 0f) return
+            // A little past the edge, for what has no outline of its own; one that has clips it.
+            val out = 6.dp.toPx()
+            drawRoundRect(
+                color, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out),
+                CornerRadius(10.dp.toPx()), alpha = strength,
+            )
+        }
+    }
 }

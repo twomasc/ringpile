@@ -77,9 +77,10 @@ class SyncEngine(private val context: Context) {
         /** The ring came near ([RingPresenceService]): not worth a sync this soon after the last. */
         const val NEARBY_COOLDOWN_MS = 90L * 60 * 1000
 
-        const val REMEMBERED_FROM_BEFORE =
-            "this phone still has the ring in its Bluetooth settings from before the reset. Open " +
-                "Bluetooth settings, forget the ring there, and pair again"
+        internal fun knownAlready(names: List<String>): String =
+            "found no new ring. This phone already knows ${names.joinToString(" and ")}. If that is the ring " +
+                "you have just reset, forget it in Bluetooth settings and pair again. If it is another ring " +
+                "you use, leave it there, and keep the reset one on its charger next to the phone"
 
         /** Manual/automatic/resume keep the original fixed 3 s pause between attempts. */
         val FIXED_3S: (Int) -> Long = { 3_000L }
@@ -338,6 +339,9 @@ class SyncEngine(private val context: Context) {
                         )
                     }
                     trouble = null
+                    // It took our key, so it is ours.
+                    val paired = t.pairedAddresses()
+                    t.device?.address?.takeIf { it in paired }?.let { OwnRing.keep(context, it, paired) }
                     RingKeyStore.save(context, key)
                     val completedAt = System.currentTimeMillis()
                     Prefs.of(context).edit()
@@ -357,9 +361,20 @@ class SyncEngine(private val context: Context) {
                     // summary, cursor) into this message — log it verbatim.
                     val message = said(e)
                     log("sync", "attempt $attempt FAILED: $message")
+                    val refusedBy = t.device?.address
+                    val paired = t.pairedAddresses()
                     pump?.cancelAndJoin()
                     pump = null
                     t.disconnect() // release the (possibly half-dead) link before retrying
+                    if (isAuthenticationFailure(message) && refusedBy != null &&
+                        OwnRing.wasAGuess(refusedBy, paired, OwnRing.mine(context), OwnRing.others(context))
+                    ) {
+                        log("sync", "$refusedBy is another ring, trying the next one")
+                        OwnRing.notThis(context, refusedBy)
+                        trouble = Trouble.INTERRUPTED
+                        onStatus("that was another ring. Trying the next one…")
+                        continue
+                    }
                     if (isAuthenticationFailure(message)) {
                         // A key that has authenticated before cannot suddenly be the wrong
                         // key. The ring serves one client session at a time, so a rejection
@@ -445,23 +460,24 @@ class SyncEngine(private val context: Context) {
         try {
             log("pair", "start, scanning for a reset ring")
             onStatus("looking for a ring on its charger…")
-            val t = BleTransport(context, nameContains = "Oura")
+            val t = BleTransport(context, nameContains = "Oura", fresh = true)
             transport = t
             // A factory reset wipes the ring's side of Android's pairing and not the phone's, and
             // the two then never understand each other. Not so for one this app made itself,
-            // in an attempt that stopped half way.
+            // in an attempt that stopped half way. A ring the phone knows from elsewhere is passed
+            // by: it may be another app's, in daily use.
             val remembered = t.rememberedRing()?.address
-            if (remembered != null && remembered != Prefs.of(context).getString(Prefs.BONDED_RING, null)) {
-                onStatus(REMEMBERED_FROM_BEFORE)
-                return null
-            }
+            val before = t.pairedAddresses()
+            val elsewhere = t.knownFromElsewhere()
             val connected = try {
-                t.connect()
+                if (elsewhere.isEmpty()) t.connect() else t.connect(timeoutMs = 25_000)
                 true
             } catch (e: Throwable) {
                 log("pair", "BLE connect FAILED: $e")
                 onStatus(
-                    if (remembered != null) {
+                    if (remembered == null && elsewhere.isNotEmpty() && e is BleError.TimedOut) {
+                        knownAlready(elsewhere)
+                    } else if (remembered != null) {
                         "couldn't connect (${e.message ?: e}). If you have reset the ring since it was " +
                             "last paired here, forget it in Android's Bluetooth settings first"
                     } else {
@@ -482,7 +498,8 @@ class SyncEngine(private val context: Context) {
                 )
                 return null
             }
-            t.device?.address?.let { Prefs.of(context).edit().putString(Prefs.BONDED_RING, it).commit() }
+            val paired = t.pairedAddresses()
+            OwnRing.added(before, paired, t.device?.address)?.let { OwnRing.keep(context, it, paired) }
             return installKey(t, onStatus)
         } finally {
             // Free the ring's single BLE link, exactly as a sync does.

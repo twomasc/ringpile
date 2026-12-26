@@ -26,6 +26,9 @@ import md.thomas.openoura.store.DB
 import md.thomas.openoura.store.Prefs
 import md.thomas.openoura.store.RingKeyStore
 
+/** How long a button may promise a sync that Android has not started. */
+private const val ANSWER_MS = 5_000L
+
 /**
  * UI-facing controller over the WorkManager-driven sync. The BLE work itself runs in
  * [RingSyncWorker] / [SyncEngine]; this ViewModel only enqueues it and mirrors the observed
@@ -39,6 +42,9 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
         private set
     var busy by mutableStateOf(false)
         private set
+    /** When a sync was asked for that Android has not started yet, or never. */
+    private var askedAtMs = Long.MAX_VALUE
+    private var underWay = false
     var lastSummary by mutableStateOf<SyncSummary?>(null)
         private set
     /** What stopped the newest sync that ran, or null when it went through. */
@@ -76,7 +82,9 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
 
     private fun onWorkInfos(infos: List<WorkInfo>) {
         val running = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
-        busy = running != null
+        if (running != null || infos.any { it.outputData.getLong(RingSyncWorker.KEY_AT, 0L) >= askedAtMs }) askedAtMs = Long.MAX_VALUE
+        underWay = running != null
+        busy = underWay || askedAtMs != Long.MAX_VALUE
         if (!busy) features = FeatureStore.states(context)
 
         // Every kind of sync leaves its last result behind; only the newest is the truth. One that
@@ -123,7 +131,17 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
     fun hasStoredKey(): Boolean = RingKeyStore.load(context) != null
 
     /** Manual "Connect & Sync". The key is read from the Keystore inside the worker. */
-    fun sync() = SyncScheduler.syncNow(context, RingSyncWorker.SOURCE_MANUAL)
+    fun sync() {
+        // Android takes a moment to start it. The button answers now.
+        val asked = System.currentTimeMillis()
+        askedAtMs = asked
+        busy = true
+        SyncScheduler.syncNow(context, RingSyncWorker.SOURCE_MANUAL, instead = !underWay)
+        viewModelScope.launch {
+            delay(ANSWER_MS)
+            if (askedAtMs == asked) { askedAtMs = Long.MAX_VALUE; busy = false }
+        }
+    }
 
     /** True while [pair] holds the ring; [busy] only reflects WorkManager syncs. */
     var pairing by mutableStateOf(false)

@@ -99,7 +99,12 @@ sealed class BleError(message: String) : Exception(message) {
 class BleTransport(
     private val context: Context,
     private val nameContains: String = "Oura",
+    /** Look for a ring to pair: one this phone does not know yet, or ours from an attempt that stopped half way. */
+    private val fresh: Boolean = false,
 ) {
+    private val mine = OwnRing.mine(context)
+    private val others = OwnRing.others(context)
+
     private val manager =
         context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager?
     private val adapter: BluetoothAdapter? = manager?.adapter
@@ -305,11 +310,28 @@ class BleTransport(
      * charging case is excluded for the same reason it is during a scan: it advertises an
      * Oura-looking name and would win.
      */
-    private fun bondedRing(): BluetoothDevice? =
-        adapter?.bondedDevices?.firstOrNull { device ->
+    private fun bondedRing(): BluetoothDevice? {
+        val paired = bondedRings()
+        val ring = if (fresh) mine else OwnRing.pick(paired.map { it.address }, mine, others)
+        return paired.firstOrNull { it.address == ring }
+    }
+
+    /** Every Oura ring in this phone's Bluetooth settings, ours or not. */
+    private fun bondedRings(): List<BluetoothDevice> =
+        adapter?.bondedDevices.orEmpty().filter { device ->
             val name = device.safeName().lowercase()
             name.contains(nameContains.lowercase()) && !name.contains("charging case")
         }
+
+    fun pairedAddresses(): List<String> = bondedRings().map { it.address }
+
+    /** Paired with this phone, but not by this app: another app's ring, or one from before a reset. */
+    fun knownFromElsewhere(): List<String> =
+        bondedRings().filter { it.address != mine }.map { it.safeName() }
+
+    /** A ring in the air that is not the one we are after. */
+    private fun passBy(device: BluetoothDevice): Boolean =
+        device.address != mine && (device.address in others || (fresh && device.bondState == BluetoothDevice.BOND_BONDED))
 
     /** The connected ring, once [connect] has returned. */
     val device: BluetoothDevice? get() = synchronized(lock) { gatt?.device }
@@ -491,6 +513,8 @@ class BleTransport(
                         "rssi=${result.rssi} services=[$svc] connectable=${result.isConnectable}"
                 )
             }
+
+            if (passBy(device)) return
 
             stopScan()
             log("ble", "matched '${advName.ifEmpty { "<no name yet>" }}' rssi=${result.rssi}, GATT connect…")

@@ -44,16 +44,17 @@ object SyncScheduler {
      * Run a sync now. `source` is [RingSyncWorker.SOURCE_AUTOMATIC] (app start — honours the
      * cooldown/resume decision) or [RingSyncWorker.SOURCE_MANUAL] (the Sync button).
      * Expedited so it starts promptly, falling back to a normal job if the app is out of
-     * expedited quota.
+     * expedited quota. [instead] of one that waits in the queue: after Android has killed a sync it
+     * holds the next back for a while, and a press on a button must not wait for that.
      */
-    fun syncNow(context: Context, source: String) {
+    fun syncNow(context: Context, source: String, instead: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<RingSyncWorker>()
             .setInputData(workDataOf(RingSyncWorker.KEY_SOURCE to source))
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .addTag(TAG)
             .build()
         WorkManager.getInstance(context)
-            .enqueueUniqueWork(ONESHOT_NAME, ExistingWorkPolicy.KEEP, request)
+            .enqueueUniqueWork(ONESHOT_NAME, if (instead) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request)
     }
 
     /** All sync work items (periodic + one-shot), for the UI to derive busy/status from. */

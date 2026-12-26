@@ -1,5 +1,9 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.animation.core.animateFloatAsState
@@ -84,10 +88,15 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
     val offsetAt = remember { ZoneLog.clock(context) }
     var now by remember { mutableDoubleStateOf(System.currentTimeMillis() / 1000.0) }
     // Kept for the one who looks something up and comes back.
-    var window by rememberSaveable(kind, stateSaver = windowSaver) { mutableStateOf<TimeWindow?>(null) }
-    var signals by remember(kind) { mutableStateOf<Signals?>(null) }
+    val width = LastView.width(context, kind) ?: (24 * TimeWindow.HOUR)
+    val known = remember(kind) { LastRead.of(refresh) }
+    var window by rememberSaveable(kind, stateSaver = windowSaver) {
+        mutableStateOf(known?.let { TimeWindow.opening(width, it.signals.newest(kind), now) })
+    }
+    val opens = remember(kind) { known?.takeIf { k -> window?.let { it.start >= k.reach.start } == true } }
+    var signals by remember(kind) { mutableStateOf(opens?.signals) }
     // What has been read reaches past the window on both sides, so a drag has something to show.
-    var read by remember(kind) { mutableStateOf<TimeWindow?>(null) }
+    var read by remember(kind) { mutableStateOf(opens?.reach) }
     var picked by remember(kind) { mutableStateOf<Sample?>(null) }
     // Where the chart last lay still. The figures around it follow this and not every step of a finger.
     var settled by remember(kind) { mutableStateOf<TimeWindow?>(null) }
@@ -95,17 +104,18 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
 
     LaunchedEffect(kind, refresh) {
         now = System.currentTimeMillis() / 1000.0
+        if (window != null && opens != null && LastRead.of(refresh) != null) return@LaunchedEffect
         read = null
         val newest = withContext(Dispatchers.IO) { Core.signals(context, now, now) }.newest(kind)
-        if (window == null) jump(TimeWindow.opening(LastView.width(context, kind) ?: (24 * TimeWindow.HOUR), newest, now))
+        if (window == null) jump(TimeWindow.opening(width, newest, now))
     }
     LaunchedEffect(kind, refresh, window) {
         val w = window ?: return@LaunchedEffect
         val have = read
         if (have != null && w.start >= have.start && (w.end <= have.end || have.end >= now)) return@LaunchedEffect
-        delay(120) // still moving
+        if (signals != null) delay(120) // still moving
         val reach = TimeWindow(w.end + 24 * TimeWindow.HOUR, w.width + 72 * TimeWindow.HOUR)
-        signals = withContext(Dispatchers.IO) { Core.signals(context, reach.start, reach.end) }
+        signals = withContext(Dispatchers.IO) { Core.signals(context, reach.start, reach.end) }.also { LastRead.keep(refresh, it, reach) }
         read = reach
     }
 
@@ -118,9 +128,12 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
 
     val w = window
     val got = signals
-    if (w == null || got == null) return EmptyNote("Reading…")
-    got.error?.let { return EmptyNote("Could not read the measurements: $it") }
+    got?.error?.let { return EmptyNote("Could not read the measurements: $it") }
+    val seen = comingForward(w != null && got != null)
 
+    Box {
+    if (seen < 1f) DayWaiting(kind, w?.width ?: width, seen)
+    if (w != null && got != null) {
     val still = settled ?: w
     val offset = offsetAt(still.middle)
     val all = remember(got, kind) { got.of(kind).sortedBy { it.at } }
@@ -132,7 +145,7 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
     val mark = remember(points, picked) { picked?.let { p -> points.minByOrNull { abs(it.at - p.at) } } }
     val at = mark?.takeIf { still.shows(it.at) } ?: shown.lastOrNull()
 
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.graphicsLayer { alpha = seen }, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             ObsTag(at?.let { clock(it.at, offset, YMD_HM) } ?: "nothing here")
             Row(verticalAlignment = Alignment.Bottom) {
@@ -171,17 +184,67 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
                 ObsStat("measurements", "${shown.size}")
             }
         }
-        Said("Drag to go back in time, pinch to zoom, touch to read a point.")
-        Said(
-            when (kind) {
-                VitalKind.HEART_RATE -> "The ring measures your pulse now and then through the day and closely at night. " +
-                    "New measurements come with a sync."
-                VitalKind.HRV -> "Averages of five minutes each. The ring measures HRV while you rest or sleep, so most of the day is empty."
-                VitalKind.TEMP -> "Skin temperature is only measured reliably while you sleep."
-                VitalKind.OXYGEN -> "Blood oxygen is measured while you sleep."
-                VitalKind.READINESS, VitalKind.ENERGY -> ""
+        DayNotes(kind)
+    }
+    }
+    }
+}
+
+@Composable
+private fun DayNotes(kind: VitalKind) {
+    Said("Drag to go back in time, pinch to zoom, touch to read a point.")
+    Said(
+        when (kind) {
+            VitalKind.HEART_RATE -> "The ring measures your pulse now and then through the day and closely at night. " +
+                "New measurements come with a sync."
+            VitalKind.HRV -> "Averages of five minutes each. The ring measures HRV while you rest or sleep, so most of the day is empty."
+            VitalKind.TEMP -> "Skin temperature is only measured reliably while you sleep."
+            VitalKind.OXYGEN -> "Blood oxygen is measured while you sleep."
+            VitalKind.READINESS, VitalKind.ENERGY -> ""
+        }
+    )
+}
+
+/** The page before its measurements: all that is known stands where it will stand. [gone] takes the blocks away again. */
+@Composable
+private fun DayWaiting(kind: VitalKind, width: Double, gone: Float) {
+    val colors = Obs.colors
+    val block = breathing() * (1 - gone)
+    Column(
+        Modifier.clearAndSetSemantics { contentDescription = "Reading the measurements" },
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Placeholder(block) { ObsTag("2026-01-01 00:00") }
+            Row(verticalAlignment = Alignment.Bottom) {
+                Placeholder(block) { Text(kind.widest.drop(if (kind.decimals > 0) 0 else 1), fontFamily = Obs.mono, fontSize = 40.sp, fontWeight = FontWeight.Medium) }
+                Spacer(Modifier.width(6.dp))
+                Text(kind.unit, Modifier.alpha(1 - gone).padding(bottom = 6.dp), fontFamily = Obs.mono, fontSize = 13.sp, color = colors.ink2)
             }
-        )
+        }
+        Segmented(WIDTHS.map { it.second }, WIDTHS.indexOfFirst { abs(it.first * TimeWindow.HOUR - width) < 1 }, onSelect = {})
+        val left = numberRoom(rememberTextMeasurer(), TextStyle(fontFamily = Obs.mono, fontSize = 10.sp), kind.widest)
+        Canvas(Modifier.fillMaxWidth().height(230.dp)) {
+            val floor = size.height - 22.dp.toPx()
+            val ceiling = 8.dp.toPx()
+            for (line in 0..5) {
+                val y = ceiling + (floor - ceiling) * line / 5
+                drawLine(colors.rule, Offset(left, y), Offset(size.width, y), 0.75.dp.toPx(), alpha = 1 - gone)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActionRow("‹ Earlier", modifier = Modifier.weight(1f)) {}
+            ActionRow("Later ›", enabled = false, modifier = Modifier.weight(1f)) {}
+        }
+        Column(Modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for ((label, like) in listOf("average" to "00 xxx", "highest" to "00  00:00", "lowest" to "00  00:00", "measurements" to "000")) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+                    Text(label, fontFamily = Obs.mono, fontSize = 13.sp, color = colors.ink2)
+                    Placeholder(block) { Text(like, fontFamily = Obs.mono, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
+                }
+            }
+        }
+        DayNotes(kind)
     }
 }
 

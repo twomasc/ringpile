@@ -12,6 +12,7 @@ from bumble.keys import JsonKeyStore
 from bumble.core import UUID
 from bumble.hci import Address, HCI_AUTHENTICATION_FAILURE_ERROR
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+NAME = os.environ.get("NAME", "Oura Ring 4"); ADDRESS = os.environ.get("ADDRESS", "C9:BC:A2:5D:AC:56"); SERIAL = os.environ.get("SERIAL", "FAKERING0004")  # 12 characters
 B = "98ED%s-A541-11E4-B6A0-0002A5D5C51B"
 T0 = float(open("t0").read()) if os.path.exists("t0") else time.time() - 40 * 3600
 open("t0","w").write(str(T0))
@@ -26,7 +27,7 @@ def battery(): event(0x61, bytes([0x24, S["battery"]]) + struct.pack("<H", 3900)
 
 async def main():
     async with await open_transport_or_link("android-netsim") as t:
-        dev = Device.with_hci("Oura Ring 4", Address("C9:BC:A2:5D:AC:56"), t.source, t.sink)
+        dev = Device.with_hci(NAME, Address(ADDRESS), t.source, t.sink)
         store = "keys.json"
         if os.path.exists("state.json"):
             kept = json.load(open("state.json")); S["key"] = bytes.fromhex(kept["key"]); EVENTS.extend((a, t, bytes.fromhex(b)) for a, t, b in kept["events"])
@@ -43,7 +44,7 @@ async def main():
             secret = d[0] == 0x24
             say("<-", d[:2].hex() + ("…key" if secret else d[2:].hex()), "encrypted" if conn.is_encrypted else "PLAIN")
             nonce = bytes([7] * 15)
-            if d[:3] == b"\x18\x03\x08": return await send(conn, b"\x19\x0d\0" + b"FAKERING0004")
+            if d[:3] == b"\x18\x03\x08": return await send(conn, b"\x19\x0d\0" + SERIAL.encode())
             if d[:3] == b"\x18\x03\x18": return await send(conn, b"\x19\x07\0" + b"ORE_06")
             if secret:
                 if S["key"]: return await send(conn, b"\x25\x01\x01")
@@ -75,7 +76,7 @@ async def main():
             if d[0] == 0x12:
                 event(0x42, d[2:6] + bytes([d[10] if len(d) > 10 else 0])); return await send(conn, b"\x13\x05\0\0\0\0\0")
             if d[0] == 0x28: return await send(conn, b"\x29\x01\0")
-            if d[0] == 0x08: return await send(conn, b"\x09\x12" + bytes([2,0,0, 2,12,3, 1,0,0, 1,0,0, 0xC9,0xBC,0xA2,0x5D,0xAC,0x56]))
+            if d[0] == 0x08: return await send(conn, b"\x09\x12" + bytes([2,0,0, 2,12,3, 1,0,0, 1,0,0, *bytes.fromhex(ADDRESS.replace(":", ""))]))
             if d[0] == 0x0c: return await send(conn, bytes([0x0d, 2, S["battery"], 0]))
             if d[:3] == b"\x2f\x0c\x41": return await send(conn, b"\x2f\x01\0")
             if d[0] == 0x10:
@@ -102,7 +103,7 @@ async def main():
         async def advertise():
             if S["adv"]: await dev.start_advertising(advertising_type=AdvertisingType.UNDIRECTED_CONNECTABLE_SCANNABLE, auto_restart=False,
                 advertising_data=bytes(AdvertisingData([(AdvertisingData.FLAGS, b"\x06"), (AdvertisingData.COMPLETE_LIST_OF_128_BIT_SERVICE_CLASS_UUIDS, bytes(UUID(B % "0001")))])),
-                scan_response_data=bytes(AdvertisingData([(AdvertisingData.COMPLETE_LOCAL_NAME, b"Oura Ring 4")])))
+                scan_response_data=bytes(AdvertisingData([(AdvertisingData.COMPLETE_LOCAL_NAME, NAME.encode())])))
         def on_connection(conn):
             say("=== connected", conn.peer_address)
             conn.on("disconnection", lambda r: (say("=== disconnected", hex(r)), S.update(live=False), keep(), asyncio.ensure_future(advertise())))

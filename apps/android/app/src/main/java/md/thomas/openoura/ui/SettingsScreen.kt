@@ -1,5 +1,7 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.ui.res.stringResource
+import md.thomas.openoura.R
 import kotlinx.coroutines.NonCancellable
 import androidx.activity.compose.BackHandler
 import android.content.Intent
@@ -123,8 +125,8 @@ private fun DataPart(onOpenProfile: () -> Unit, onRestored: () -> Unit) {
 @Composable
 private fun AboutPart() {
     val context = LocalContext.current
-    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty().removeSuffix("-lite") }
-    ObsStat("Ringpile", version)
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty().replace("-lite", "") }
+    ObsStat(stringResource(R.string.app_name), version)
     Said("Everything is kept on this phone, and the app has no access to the internet. Nearly all of it is written by an AI. It is not a medical device.")
     // The link opens in the browser; the app itself still goes nowhere.
     ActionRow("New versions and the code on GitHub", go = true) {
@@ -262,7 +264,7 @@ private fun BackupInside(state: Backup.State, onState: (Backup.State) -> Unit, o
             if (again.isNotEmpty() && password != again) Said("The two are not the same yet.", strong = true)
         }
         BigButton("Save to Google Drive", enabled = ready) {
-            if (lock) createLocked.launch(Backup.LOCKED_NAME) else create.launch(Backup.FILE_NAME)
+            if (lock) createLocked.launch(Backup.lockedName(context)) else create.launch(Backup.fileName(context))
         }
         ActionRow(if (lock) "No password after all" else "Lock it with a password too (optional)") {
             lock = !lock; password = ""; again = ""

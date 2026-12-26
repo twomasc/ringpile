@@ -50,6 +50,13 @@ class HowTest {
         holds(How.ACTIVITY, "ten such active minutes", "spells.rs", "const LEAST_ACTIVE: i64 = 10;")
         holds(How.ACTIVITY, "up to two minutes", "spells.rs", "const MOST_PAUSE: i64 = 2;")
 
+        holds(How.BATTERY, "rises by at least 3", "battery.rs", "const RISE: i64 = 3;")
+        holds(How.BATTERY, "under 5 is a top-up", "battery.rs", "const LEAST_CHARGE: i64 = 5;")
+        holds(How.BATTERY, "at least 12 hours", "battery.rs", "const LEAST_RUN_S: f64 = 12.0 * 3600.0;")
+        holds(How.BATTERY, "and 4 percent", "battery.rs", "const LEAST_DROP: i64 = 4;")
+        holds(How.BATTERY, "last 90 days", "battery.rs", "const USUAL_DAYS: f64 = 90.0;")
+        holds(How.BATTERY, "less than 30 minutes apart", "battery.rs", "const LONGEST_PAUSE_S: f64 = 30.0 * 60.0;")
+
         holds(How.SYMPTOMS, "at least 2 swings", "symptoms.rs", "const DEVIATION_Z: f64 = 2.0;")
         holds(How.SYMPTOMS, "at least 3 swings", "symptoms.rs", "const STRONG_Z: f64 = 3.0;")
         holds(How.SYMPTOMS, "at least 7 nights", "symptoms.rs", "MIN_BASELINE_NIGHTS: usize = 7;")

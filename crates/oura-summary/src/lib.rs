@@ -13,6 +13,7 @@
 //! `docs/clients.md`.
 
 pub mod hourly_hr;
+pub mod battery;
 pub mod ring_name;
 pub mod corrections;
 pub mod energy;
@@ -3414,6 +3415,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         "digest": digest,
         "clock": clock_diag,
         "device": device,
+        "battery": battery::battery(&battery_readings).map(|b| b.json()),
         "profile": demo.to_json(),
         "nights": nights_json,
         // Sleeps as they were found, that the wearer said were none or began or ended at another time.

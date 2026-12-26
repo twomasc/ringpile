@@ -70,6 +70,7 @@ What that means for you:
 - **Steps and spells on the move.** An estimate of your steps, and every stretch of ten minutes or more at a brisk walk or
   harder. The ring does not say how many steps you took or what you were doing, so the app does not claim to know.
 - **More than one ring on a phone.** The app knows its own and leaves the others alone.
+- **The ring's battery**: its level over time, how long is left, how fast it runs down and charges, and every charge it has told about.
 - **Which ring you have**: model, colour and size, as the ring itself tells it.
 - **Celsius or Fahrenheit**, following the phone's own setting.
 - **Sleep stages your way**: lines with awake at the top, or bars that grow with the depth. Choose in Settings, and every night is drawn so.

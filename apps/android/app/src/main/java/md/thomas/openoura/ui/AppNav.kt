@@ -53,6 +53,7 @@ sealed interface Route {
     data class DayReport(val day: String, val sleep: Boolean) : Route
     data object AllDays : Route
     data object Sync : Route
+    data object Battery : Route
     data object Breathe : Route
     data object Profile : Route
     data object SleepDebt : Route
@@ -67,6 +68,7 @@ sealed interface Route {
         is DayReport -> "day $day $sleep"
         AllDays -> "days"
         Sync -> "sync"
+        Battery -> "battery"
         Breathe -> "breathe"
         Profile -> "profile"
         SleepDebt -> "debt"
@@ -84,6 +86,7 @@ sealed interface Route {
                 "day" -> DayReport(LocalDate.parse(parts[1]).toString(), parts[2].toBoolean())
                 "days" -> AllDays
                 "sync" -> Sync
+                "battery" -> Battery
                 "breathe" -> Breathe
                 "profile" -> Profile
                 "debt" -> SleepDebt
@@ -186,7 +189,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: 
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
     // A screen about data that is not there (any more) is left on its own.
-    val empty = s == null && (route is Route.DayReport || route == Route.AllDays || route is Route.Vital)
+    val empty = s == null && (route is Route.DayReport || route == Route.AllDays || route == Route.Battery || route is Route.Vital)
     if (empty || (route == Route.SleepDebt && s?.sleepDebt == null)) LaunchedEffect(route) { back() }
 
     CompositionLocalProvider(LocalHow provides { go(Route.Explain(it)) }) {
@@ -256,12 +259,15 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: 
             startOnDay = r.day,
         )
 
+        Route.Battery -> if (s != null) BatteryScreen(s)
+
         Route.Breathe -> BreathScreen(ring)
 
         Route.Sync -> SyncScreen(
             ring = ring,
             s = s,
             onOpenSettings = { go(Route.Settings) },
+            onOpenBattery = { go(Route.Battery) },
         )
 
         is Route.Explain -> HowScreen(r.how, onOpen = { go(Route.Explain(it)) }, onOpenAll = { go(Route.Explain(null)) })

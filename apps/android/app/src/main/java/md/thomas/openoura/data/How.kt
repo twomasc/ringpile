@@ -204,6 +204,22 @@ enum class How(
             "It is what is common for someone like you, not a measurement of you. Training will not move it, but a change in weight will.",
         ),
     ),
+    BATTERY(
+        "Battery", Made.MEASURED,
+        "What the ring's battery holds, how long that lasts, and how fast it charges.",
+        listOf(
+            "The ring reports its level by itself, in percent. The chart shows those levels.",
+            "A charge is a level that rises by at least 3. The ring does not say when it is on the charger. A rise under 5 is a top-up and is not listed.",
+            "How fast it runs down is what it has lost since the last charge, divided by the time. It takes at least 12 hours and 4 percent. Usually is the same over all charges in the last 90 days.",
+            "The time left is today's level at the pace of this charge, or at the usual pace when this one has just begun.",
+            "How fast it charges is counted only where levels came less than 30 minutes apart, so that waiting for the charger is not part of it.",
+        ),
+        listOf(
+            "The last levels come with a sync. Between syncs the app counts on from the newest one.",
+            "Blood oxygen, exercise pulse and live measurements use more, so a busy day shortens the time left.",
+            "Charging slows down towards full, so the last part takes longer than the average says.",
+        ),
+    ),
     ANSWERS(
         "What your answers do", Made.YOURS,
         "Every guess can be put right, and what the ring missed can be added. Your answer always wins over the guess.",

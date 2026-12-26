@@ -25,6 +25,10 @@ internal object LastView {
     fun keepWidth(context: Context, kind: VitalKind, width: Double) =
         Prefs.of(context).edit().putFloat("view.width.${kind.name}", width.toFloat()).apply()
 
+    fun batteryDays(context: Context): Int = Prefs.of(context).getInt("view.battery-days", 0)
+
+    fun keepBatteryDays(context: Context, days: Int) = Prefs.of(context).edit().putInt("view.battery-days", days).apply()
+
     fun debtCumulative(context: Context): Boolean = Prefs.of(context).getBoolean(DEBT, true)
 
     fun keepDebtCumulative(context: Context, on: Boolean) = Prefs.of(context).edit().putBoolean(DEBT, on).apply()

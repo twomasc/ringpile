@@ -250,6 +250,8 @@ data class Device(
     val size: Int? = null,
     val firmware: String? = null,
     @SerialName("battery_pct") val batteryPct: Int? = null,
+    /** The last fortnight's levels, `[unix, percent]`, oldest first. */
+    @SerialName("battery_history") val batteryHistory: List<List<Double>> = emptyList(),
     @SerialName("days_of_data") val daysOfData: Double? = null,
     val nights: Int? = null,
     val synced: String? = null,
@@ -293,6 +295,7 @@ data class IllnessResult(
 data class Summary(
     val digest: String? = null,
     val device: Device? = null,
+    val battery: Battery? = null,
     val nights: List<NightRow> = emptyList(),
     /** Sleeps as they were first found, that the wearer said were none or had other times. */
     @SerialName("corrected_sleep") val correctedSleep: List<FoundSleep> = emptyList(),

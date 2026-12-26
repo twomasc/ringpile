@@ -21,6 +21,8 @@ data class MoveLabel(
     val from: String get() = saidStart ?: start
     val long: Int get() = saidMinutes ?: minutes
     val until: String get() = clock(minuteOf(from) + long)
+    /** The ring found nothing here; it was told. */
+    val added: Boolean get() = minutes == 0
 }
 
 internal fun clock(minute: Int): String = Math.floorMod(minute, 1440).let { "%02d:%02d".format(it / 60, it % 60) }
@@ -53,6 +55,18 @@ data class MoveBook(val labels: List<MoveLabel> = emptyList()) {
         val long = Math.floorMod(minuteOf(end ?: was.until) - minuteOf(from), 1440)
         if (long !in 1..720) return this
         return MoveBook(labels - touching(day, spell).toSet() + was.copy(saidStart = from, saidMinutes = long))
+    }
+
+    /** Something the ring did not notice, from [start] to [end], HH:MM, on [day]. Nothing was found, so [MoveLabel.minutes] is 0. */
+    fun add(day: String, start: String, end: String, move: Move, known: List<ActivitySpell>, now: Double, offsetAt: (Double) -> Double): Added<MoveBook> {
+        val from = minuteOf(start)
+        val long = Math.floorMod(minuteOf(end) - from, 1440)
+        if (long !in 10..720) return Added(refused = "An activity is from 10 minutes to 12 hours.")
+        if (unixOf(day, from + long, offsetAt) > now) return Added(refused = "That has not happened yet.")
+        known.firstOrNull { minuteOf(it.start) < from + long && from < minuteOf(it.start) + it.minutes }?.let {
+            return Added(refused = "You already have ${it.start} to ${clock(minuteOf(it.start) + it.minutes)}. Tap that one to change its times.")
+        }
+        return Added(MoveBook(labels + MoveLabel(day, start, 0, move, start, long)))
     }
 
     fun takeBack(label: MoveLabel) = MoveBook(labels - label)

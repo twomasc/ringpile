@@ -629,6 +629,9 @@ struct BedPeriod {
     staged: bool,
 }
 
+/// In place of a download time: this sleep was told and is on no clock of the ring's, which stood
+/// still with a flat battery. Its `ds` are tenths of a second since 1970.
+const TOLD_CLOCK: i64 = -1;
 const MAX_BED_BREAK_DS: i64 = 60 * 60 * 10;
 const MAX_SLEEP_SIGNAL_EXTENSION_DS: i64 = 3 * 60 * 60 * 10;
 const EPOCH_ALIGNMENT_SLACK_S: f64 = 5.0 * 60.0;
@@ -2176,7 +2179,9 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         store.event_totals().unwrap_or((events.len(), events.len()));
     let clock = RingClock::from_events(&events);
     let history_stats = clock.trusted_history_stats(&events, tz);
-    let unix_s_at = |ds: i64, captured_unix: i64| clock.unix_s(ds, captured_unix);
+    let unix_s_at = |ds: i64, captured_unix: i64| {
+        if captured_unix == TOLD_CLOCK { ds as f64 / 10.0 } else { clock.unix_s(ds, captured_unix) }
+    };
     // An event whose boot clock cannot be trusted has no calendar day; feeding it to
     // the aggregations would scatter it over fabricated dates (a fresh ring's first
     // days used to produce months of phantom history). Bedtime markers are still
@@ -2374,6 +2379,54 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
                 .collect()
         })
         .collect();
+
+    // Then the sleeps the ring found nothing of. Where it did find some of one, that one grows.
+    let mut beds = beds;
+    let mut added_sleep: std::collections::HashSet<(i64, i64)> = Default::default();
+    for &(a, b) in &said_sleep.added {
+        let bounds = |bed: &BedPeriod| (unix_s_at(bed.start_ds, bed.captured_unix), unix_s_at(bed.end_ds, bed.captured_unix));
+        let (mut met, apart): (Vec<BedPeriod>, Vec<BedPeriod>) =
+            beds.into_iter().partition(|bed| bounds(bed).0 < b && bounds(bed).1 > a);
+        beds = apart;
+        met.sort_by_key(|bed| bed.end_ds - bed.start_ds);
+        if let Some(&longest) = met.last() {
+            let from = met.iter().map(|bed| bounds(bed).0).fold(a, f64::min);
+            let to = met.iter().map(|bed| bounds(bed).1).fold(b, f64::max);
+            for bed in &met {
+                let (was_from, was_to) = bounds(bed);
+                corrected_sleep.push(json!({ "start_ds": bed.start_ds, "start_unix": was_from.round(), "end_unix": was_to.round() }));
+            }
+            beds.push(BedPeriod {
+                start_ds: longest.start_ds + ((from - bounds(&longest).0) * 10.0).round() as i64,
+                end_ds: longest.end_ds + ((to - bounds(&longest).1) * 10.0).round() as i64,
+                ..longest
+            });
+            continue;
+        }
+        // What the ring did send from that time is found by its own clock, so the sleep is put on
+        // it, from the reading nearest in time. With no such time on it the sleep stands alone.
+        let nearest = events
+            .iter()
+            .filter(|(ds, _, _, cu)| is_dated(*ds, *cu))
+            .map(|(ds, _, _, cu)| (*ds, *cu, a - unix_s_at(*ds, *cu)))
+            .min_by(|x, y| x.2.abs().total_cmp(&y.2.abs()));
+        let on_the_ring = nearest.and_then(|(ds, captured_unix, off)| {
+            let mut start_ds = ds + (off * 10.0).round() as i64;
+            for _ in 0..3 {
+                start_ds += ((a - unix_s_at(start_ds, captured_unix)) * 10.0).round() as i64;
+            }
+            let end_ds = start_ds + ((b - a) * 10.0).round() as i64;
+            (is_dated(start_ds, captured_unix)
+                && is_dated(end_ds, captured_unix)
+                && (unix_s_at(start_ds, captured_unix) - a).abs() < 60.0
+                && (unix_s_at(end_ds, captured_unix) - b).abs() < 60.0)
+                .then_some((start_ds, end_ds, captured_unix))
+        });
+        let (start_ds, end_ds, captured_unix) =
+            on_the_ring.unwrap_or(((a * 10.0).round() as i64, (b * 10.0).round() as i64, TOLD_CLOCK));
+        added_sleep.insert((start_ds, captured_unix));
+        beds.push(BedPeriod { start_ds, end_ds, raw_start_ds: start_ds, raw_end_ds: end_ds, captured_unix, staged: false });
+    }
 
     let bedtime_overrides = read_bedtime_overrides(db);
     let mut nights: Vec<Night> = beds
@@ -2667,6 +2720,10 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         });
         let in_bed_s = (nt.end_ds - nt.start_ds) as f64 / 10.0;
         let (metrics, asleep_s) = sleep_metrics(&full_stages, in_bed_s);
+        // Without a heart rate to stage it by, a sleep that was told is taken at its word.
+        let added = added_sleep.contains(&(nt.start_ds, nt.captured_unix));
+        let at_its_word = added && full_stages.is_empty();
+        let asleep_s = if at_its_word { in_bed_s as i32 } else { asleep_s };
         let autonomic =
             autonomic_by_stage(&nt.hrv_t, &nt.hr_t, &full_stages, nt.start_ds, nt.end_ds);
         let start_unix = unix_s_at(nt.start_ds, nt.captured_unix);
@@ -2687,7 +2744,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
             ]),
             _ => None,
         };
-        if !complete_staging {
+        if !complete_staging && !at_its_word {
             incomplete_sleep_days.insert((end_unix as i64 + offset_seconds(zone.at(end_unix))).div_euclid(86_400));
         }
         if asleep_s > 0 {
@@ -2739,7 +2796,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
             "wake_ymd": ymd_label(end_unix, zone.at(end_unix)),
             "start_unix": start_unix.round() as i64,
             "end_unix": end_unix.round() as i64,
-            "clock_source": clock.resolve(nt.end_ds, nt.captured_unix).source.label(),
+            "clock_source": if nt.captured_unix == TOLD_CLOCK { "told" } else { clock.resolve(nt.end_ds, nt.captured_unix).source.label() },
             "start_ds": nt.start_ds, // exact bedtime key for on-device model injection
             "end_ds": nt.end_ds,
             // Android's interim schema likewise preserves bedtime_start/end_original
@@ -2813,6 +2870,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         });
         night_json["stages_5min"] = json!(stages_5min);
         night_json["stages_t0_unix"] = json!(stages_t0_unix);
+        night_json["added"] = json!(added);
         nights_json.push(night_json);
         if !is_main_sleep {
             readings.naps.push((start_unix as i64, end_unix as i64));
@@ -2833,7 +2891,9 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
                 prior_main_hrv.push((end_unix, hrv_mean));
             }
         }
-        if let Some(day) = wake_ymd.clone() {
+        // A sleep without a single reading is no night to compare.
+        let measured = !(nt.hr.is_empty() && nt.rmssd.is_empty() && nt.temp.is_empty());
+        if let Some(day) = wake_ymd.clone().filter(|_| measured || !added) {
             nightly_biomarkers.push((
                 day,
                 symptoms::NightBiomarkers {
@@ -2876,6 +2936,8 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
     let mut met_min: std::collections::BTreeMap<i64, f64> = Default::default();
     let mut met_abs: std::collections::BTreeMap<i64, f64> = Default::default();
     let said_moves = corrections::read_moves(db);
+    // What a told stretch lacks from the ring is filled in after everything the ring has sent.
+    let mut minutes_of_met: Vec<(f64, f64)> = Vec::new();
     let weight = demo.weight_kg;
     // Resting daily expenditure via ecore's Schofield BMR (by age band + sex), instead
     // of the old flat `weight × 24` approximation. Added to active kcal for total kcal.
@@ -2897,47 +2959,53 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         }
         if let Ok(v) = serde_json::from_str::<Value>(jstr) {
             if let Some(met) = v["met"].as_array() {
-                for (i, m) in met.iter().enumerate() {
-                    let mv = m.as_f64().unwrap_or(1.0);
-                    let unix = unix_s_at(*ds, *cu) + i as f64 * 60.0;
-                    let local = unix + zone.at(unix) * 3600.0;
-                    let (mv, on_foot) = said_moves.met((local / 60.0).floor() as i64, mv);
-                    let day_idx = (local / 86400.0).floor() as i64;
-                    let (y, mo, dd) = civil(day_idx);
-                    let key = format!("{y:04}-{mo:02}-{dd:02}");
-                    let bucket = (((local - day_idx as f64 * 86400.0) / 86400.0) * 96.0)
-                        .floor()
-                        .clamp(0.0, 95.0) as usize;
-                    prof_sum.entry(key.clone()).or_insert([0.0; 96])[bucket] += (mv - 1.0).max(0.0);
-                    prof_cnt.entry(key.clone()).or_insert([0; 96])[bucket] += 1;
-                    let step_rate = if !on_foot {
-                        0.0
-                    } else if mv >= 7.0 {
-                        150.0
-                    } else if mv >= 2.5 {
-                        105.0
-                    } else {
-                        0.0
-                    };
-                    let minutes = effort.entry(key.clone()).or_default();
-                    if mv >= 3.0 {
-                        minutes.0 += 1;
-                    } else if mv >= 1.5 {
-                        minutes.1 += 1;
-                    }
-                    let e = daily.entry(key).or_insert((0.0, 0.0));
-                    e.0 += (mv - 1.0).max(0.0) * weight / 60.0;
-                    e.1 += step_rate;
-                    // The highest, not the sum: the same minute can be sent twice.
-                    let highest = readings.met.entry((unix / 60.0).floor() as i64).or_insert(mv);
-                    *highest = highest.max(mv);
-                    let highest = met_abs.entry((local / 60.0).floor() as i64).or_insert(mv);
-                    *highest = highest.max(mv);
-                    *met_min.entry((local / 60.0).floor() as i64).or_insert(0.0) +=
-                        (mv - 1.0).max(0.0);
-                }
+                let from = unix_s_at(*ds, *cu);
+                minutes_of_met.extend(met.iter().enumerate().map(|(i, m)| (from + i as f64 * 60.0, m.as_f64().unwrap_or(1.0))));
             }
         }
+    }
+    let sent: std::collections::HashSet<i64> =
+        minutes_of_met.iter().map(|(unix, _)| ((unix + zone.at(*unix) * 3600.0) / 60.0).floor() as i64).collect();
+    minutes_of_met.extend(said_moves.told().filter(|m| !sent.contains(m)).map(|m| {
+        let local = m as f64 * 60.0;
+        (local - zone.at(local - zone.at(local) * 3600.0) * 3600.0, 1.0)
+    }));
+    for (unix, mv) in minutes_of_met {
+        let local = unix + zone.at(unix) * 3600.0;
+        let (mv, on_foot) = said_moves.met((local / 60.0).floor() as i64, mv);
+        let day_idx = (local / 86400.0).floor() as i64;
+        let (y, mo, dd) = civil(day_idx);
+        let key = format!("{y:04}-{mo:02}-{dd:02}");
+        let bucket = (((local - day_idx as f64 * 86400.0) / 86400.0) * 96.0)
+            .floor()
+            .clamp(0.0, 95.0) as usize;
+        prof_sum.entry(key.clone()).or_insert([0.0; 96])[bucket] += (mv - 1.0).max(0.0);
+        prof_cnt.entry(key.clone()).or_insert([0; 96])[bucket] += 1;
+        let step_rate = if !on_foot {
+            0.0
+        } else if mv >= 7.0 {
+            150.0
+        } else if mv >= 2.5 {
+            105.0
+        } else {
+            0.0
+        };
+        let minutes = effort.entry(key.clone()).or_default();
+        if mv >= 3.0 {
+            minutes.0 += 1;
+        } else if mv >= 1.5 {
+            minutes.1 += 1;
+        }
+        let e = daily.entry(key).or_insert((0.0, 0.0));
+        e.0 += (mv - 1.0).max(0.0) * weight / 60.0;
+        e.1 += step_rate;
+        // The highest, not the sum: the same minute can be sent twice.
+        let highest = readings.met.entry((unix / 60.0).floor() as i64).or_insert(mv);
+        *highest = highest.max(mv);
+        let highest = met_abs.entry((local / 60.0).floor() as i64).or_insert(mv);
+        *highest = highest.max(mv);
+        *met_min.entry((local / 60.0).floor() as i64).or_insert(0.0) +=
+            (mv - 1.0).max(0.0);
     }
     for sess in activity.iter_mut() {
         let (Some(start), Some(dur)) = (sess["start"].as_str(), sess["duration_min"].as_f64())
@@ -3022,7 +3090,13 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
             .map(|(day, e)| (ymd(day), e))
             .collect();
     let mut activity_spells: serde_json::Map<String, Value> = Default::default();
-    for spell in spells::spells(&met_abs) {
+    let mut stretches: std::collections::BTreeMap<usize, std::collections::BTreeMap<i64, f64>> = Default::default();
+    for (&minute, &met) in &met_abs {
+        stretches.entry(said_moves.stretch(minute)).or_default().insert(minute, met);
+    }
+    let mut found: Vec<spells::Spell> = stretches.values().flat_map(spells::spells).collect();
+    found.sort_by_key(|spell| spell.start);
+    for spell in found {
         let (y, mo, dd) = civil(spell.start.div_euclid(1440));
         let minute = spell.start.rem_euclid(1440);
         let day = activity_spells
@@ -4357,6 +4431,41 @@ mod tests {
         assert_eq!((steps(&ride), active(&ride)), (0.0, 30));
         let nothing = told("NOTHING");
         assert_eq!((steps(&nothing), active(&nothing), nothing["activity_spells"].get(day)), (0.0, 0, None));
+
+        // A run on a day the ring sent nothing from.
+        let run = json!({ "day": "2026-06-20", "start": "18:00", "minutes": 0, "move": "RUN", "said_start": "18:00", "said_minutes": 25 });
+        std::fs::write(dir.join("movement.json"), json!({ "labels": [run] }).to_string()).unwrap();
+        let ran = build_summary(&db, 0.0, &NoModelRunner).unwrap();
+        assert_eq!(ran["activity_daily"]["2026-06-20"]["active_min"], 25);
+        assert_eq!(ran["activity_spells"]["2026-06-20"], json!([{ "start": "18:00", "minutes": 25, "vigorous": true }]));
+        assert_eq!(ran["activity_daily"][day], before["activity_daily"][day]);
+        // A ride told until the minute the ring's own spell begins does not swallow it.
+        let begins = spells[0]["start"].as_str().unwrap().split(':').map(|x| x.parse::<i64>().unwrap()).collect::<Vec<_>>();
+        let earlier = begins[0] * 60 + begins[1] - 20;
+        let at = format!("{:02}:{:02}", earlier / 60, earlier % 60);
+        let ride = json!({ "day": day, "start": at, "minutes": 0, "move": "CYCLE", "said_start": at, "said_minutes": 20 });
+        std::fs::write(dir.join("movement.json"), json!({ "labels": [ride] }).to_string()).unwrap();
+        let rode = build_summary(&db, 0.0, &NoModelRunner).unwrap();
+        let list = rode["activity_spells"][day].as_array().unwrap();
+        assert_eq!((list.len(), &list[1]), (2, &spells[0]));
+
+        // A nap between the two sleeps, and one that touches the night and so makes it longer.
+        let slept = |a: i64, b: i64| {
+            std::fs::write(dir.join("sleep_labels.json"), json!({ "added": [{ "from_unix": a, "to_unix": b }] }).to_string()).unwrap();
+            build_summary(&db, 0.0, &NoModelRunner).unwrap()
+        };
+        let nap = slept(from - 4000, from - 1600);
+        let nights = nap["nights"].as_array().unwrap();
+        assert_eq!(nights.len(), 3);
+        assert_eq!((&nights[1]["added"], &nights[1]["start_unix"], &nights[1]["end_unix"]), (&json!(true), &json!(from - 4000), &json!(from - 1600)));
+        assert_eq!((&nights[0]["added"], &nights[0]["start_unix"]), (&json!(false), &json!(from)));
+        let longer = slept(from - 1200, from + 600);
+        assert_eq!(longer["nights"].as_array().unwrap().len(), 2);
+        assert_eq!((&longer["nights"][0]["start_unix"], &longer["nights"][0]["end_unix"]), (&json!(from - 1200), &json!(to)));
+        // A whole night with nothing to stage it by counts as slept.
+        let night = slept(to + 50_000, to + 50_000 + 8 * 3600);
+        let debt = night["sleep_debt"]["days"].as_array().unwrap().last().unwrap();
+        assert_eq!(debt["total_sleep_min"], 480.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

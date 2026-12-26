@@ -37,6 +37,19 @@ import md.thomas.openoura.ble.LivePulse
 import md.thomas.openoura.data.Summary
 import md.thomas.openoura.data.VitalKind
 import md.thomas.openoura.store.DB
+import md.thomas.openoura.store.ZoneLog
+import md.thomas.openoura.core.Core
+import md.thomas.openoura.data.Signals
+import md.thomas.openoura.data.TimeWindow
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /**
  * The home screen: one scrolling column, no bottom nav — the same shape as `RootView` in
@@ -69,6 +82,14 @@ fun RootScreen(
 ) {
     val colors = Obs.colors
     val context = LocalContext.current
+    // The front page is about the last day. A night reaches further back than that when it has just ended.
+    var now by remember { mutableDoubleStateOf(System.currentTimeMillis() / 1000.0) }
+    var lately by remember { mutableStateOf<Signals?>(null) }
+    LaunchedEffect(s, pulse?.busy) {
+        val at = System.currentTimeMillis() / 1000.0
+        lately = withContext(Dispatchers.IO) { Core.signals(context, at - 44 * TimeWindow.HOUR, at) }
+        now = at
+    }
 
     LazyColumn(
         modifier = modifier,
@@ -115,7 +136,7 @@ fun RootScreen(
             }
         }
 
-        item { PulseCard(pulse, refresh = s, onMeasure, onStopMeasuring, onOpenPulse, onBreathe) }
+        item { PulseCard(pulse, lately, now, onMeasure, onStopMeasuring, onOpenPulse, onBreathe) }
 
         s.energy.keys.maxOrNull()?.let { day ->
             item {
@@ -123,7 +144,7 @@ fun RootScreen(
             }
         }
 
-        // The newest morning there is. Until a week of nights has given one, the line about the trend.
+        // The newest morning there is. Two nights say nothing about what is usual, so until then no verdict.
         val morning = s.readiness.keys.maxOrNull()
         if (morning != null) item {
             ReadinessCard(
@@ -131,8 +152,9 @@ fun RootScreen(
                 series = VitalKind.READINESS.series(s).takeLast(30).map { it.value },
                 onOpen = { onOpenVital(VitalKind.READINESS) },
             )
-        } else s.digest?.takeIf { it.isNotBlank() }?.let { digest ->
-            item { Text(digest, fontFamily = Obs.prose, fontSize = 16.sp, color = colors.ink) }
+        } else if (s.nights.isNotEmpty()) item {
+            val nights = s.nights.mapNotNull(s::wakeYmd).toSet().size
+            EmptyNote("Readiness and energy compare you with your own usual. They are here after about a week of nights: $nights so far.")
         }
 
         val days = s.days
@@ -149,7 +171,7 @@ fun RootScreen(
             }
         }
 
-        item { VitalsGrid(s, onOpenVital) }
+        item { VitalsGrid(s, lately, now, onOpenVital) }
 
         s.sleepDebt?.let { debt ->
             item { SleepDebtCard(debt, onOpenSleepDebt) }
@@ -276,32 +298,42 @@ private fun Header(
     }
 }
 
-/** The 2×2 vitals grid: nightly HRV, heart rate, skin temp, blood O₂. */
+/** The newest night in four numbers, with the measurements they are made of. */
 @Composable
-private fun VitalsGrid(s: Summary, onOpenVital: (VitalKind) -> Unit) {
+private fun VitalsGrid(s: Summary, lately: Signals?, now: Double, onOpenVital: (VitalKind) -> Unit) {
+    val context = LocalContext.current
+    val offsetAt = remember { ZoneLog.clock(context) }
     val kinds = listOf(VitalKind.HRV, VitalKind.HEART_RATE, VitalKind.TEMP, VitalKind.OXYGEN)
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         for (row in kinds.chunked(2)) {
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 for (kind in row) {
-                    val points = kind.series(s)
+                    val newest = kind.series(s).lastOrNull()
+                    val night = newest?.let { s.nightForDay(it.date) }
+                    val recent = night?.endUnix?.let { now - it < 24 * TimeWindow.HOUR } == true
+                    val window = night?.takeIf { recent && it.startUnix != null }?.let { TimeWindow(it.endUnix!!, it.endUnix - it.startUnix!!) }
+                    val delta = kind.baseline(s)?.let { usual -> newest?.let { (it.value - usual) / usual * 100 } }
                     VitalCell(
                         tag = kind.title,
-                        value = fmt(points.lastOrNull()?.value, kind.decimals),
+                        value = fmt(newest?.value, kind.decimals),
                         unit = kind.unit,
-                        modifier = Modifier.weight(1f),
-                        delta = when (kind) {
-                            VitalKind.HRV -> s.vitals.hrv.deltaPct
-                            VitalKind.HEART_RATE -> s.vitals.rhr.deltaPct
-                            else -> null
+                        about = when {
+                            newest == null -> "Nothing yet"
+                            !recent -> "Night to ${newest.date}"
+                            delta == null -> "Last night"
+                            abs(delta) < 0.5 -> "Last night, as usual"
+                            else -> "Last night, ${fmt(abs(delta))}% ${if (delta > 0) "above" else "below"} usual"
                         },
-                        series = points.map { it.value },
-                        baseline = kind.baseline(s),
+                        modifier = Modifier.weight(1f),
+                        delta = delta,
                         deltaGoodWhenPositive = kind.goodWhenPositive,
+                        samples = remember(lately, kind, window) { lately?.of(kind).orEmpty().filter { window?.shows(it.at) == true } },
+                        window = window,
+                        pad = if (kind == VitalKind.TEMP) 0.1 else 2.0,
+                        offsetAt = offsetAt,
                         onClick = { onOpenVital(kind) },
                     )
                 }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }

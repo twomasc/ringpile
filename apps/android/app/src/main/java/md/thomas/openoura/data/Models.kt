@@ -95,7 +95,13 @@ data class NightRow(
     val autonomic: StageAutonomic? = null,
     @SerialName("sleep_score") val sleepScore: SleepScore? = null,
     @SerialName("breath_rate") val breathRate: Double? = null,
+    /** Told by the wearer; the ring found no sleep there. */
+    val added: Boolean = false,
 ) {
+    /** Staged, or for a sleep that was told and cannot be staged, all of it. */
+    val asleepMin: Double?
+        get() = metrics?.asleepMin ?: if (added && startUnix != null && endUnix != null) (endUnix - startUnix) / 60 else null
+
     val estimated: Boolean get() = stagingSource == "signals"
     val id: String get() = (date ?: "") + (start ?: "")
     val hasHypnogram: Boolean get() = (stages?.size ?: 0) > 1
@@ -468,9 +474,10 @@ enum class VitalKind {
     }
 
     fun baseline(s: Summary): Double? = when (this) {
-        HRV -> s.vitals.hrv.baseline
-        HEART_RATE -> s.vitals.rhr.baseline
-        READINESS, ENERGY -> series(s).dropLast(1).takeLast(30).map { it.value }.takeIf { it.size >= 7 }?.average()
+        // One other night is no usual.
+        HRV -> s.vitals.hrv.baseline.takeIf { series(s).size > ENOUGH }
+        HEART_RATE -> s.vitals.rhr.baseline.takeIf { series(s).size > ENOUGH }
+        READINESS, ENERGY -> series(s).dropLast(1).takeLast(30).map { it.value }.takeIf { it.size >= ENOUGH }?.average()
         else -> null
     }
 
@@ -479,6 +486,11 @@ enum class VitalKind {
             HRV, OXYGEN, READINESS, ENERGY -> true
             HEART_RATE, TEMP -> false
         }
+
+    companion object {
+        /** Nights before one can be called unusual. */
+        const val ENOUGH = 7
+    }
 }
 
 /** Selects which day + which tab the full-page report opens on. */

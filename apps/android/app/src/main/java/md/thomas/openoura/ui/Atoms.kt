@@ -1,5 +1,7 @@
 package md.thomas.openoura.ui
 
+import md.thomas.openoura.data.Sample
+import md.thomas.openoura.data.TimeWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -81,57 +83,41 @@ fun ObsStat(label: String, value: String, accent: Color = Obs.colors.ink, modifi
     }
 }
 
-/** A vitals readout: big mono value, unit, delta vs baseline, sparkline. */
+/** One number, what it is from, and the measurements behind it. */
 @Composable
-fun VitalCell(
+internal fun VitalCell(
     tag: String,
     value: String,
     unit: String,
+    about: String,
     modifier: Modifier = Modifier,
+    /** Better or worse than usual, in percent, when there is a usual. */
     delta: Double? = null,
-    series: List<Double> = emptyList(),
-    baseline: Double? = null,
     deltaGoodWhenPositive: Boolean = true,
-    detail: String? = null,
-    onClick: (() -> Unit)? = null,
+    samples: List<Sample> = emptyList(),
+    window: TimeWindow? = null,
+    pad: Double = 2.0,
+    offsetAt: (Double) -> Double = { 0.0 },
+    onClick: () -> Unit,
 ) {
     val colors = Obs.colors
-    val tone = colors.tone(delta, deltaGoodWhenPositive)
-    Column(
-        modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    Column(modifier.fillMaxWidth().clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth()) {
             ObsTag(tag, Modifier.weight(1f))
-            if (onClick != null) Text("›", Modifier.clearAndSetSemantics { }, fontFamily = Obs.prose, fontSize = 14.sp, color = colors.ink2)
+            Text("›", Modifier.clearAndSetSemantics { }, fontFamily = Obs.prose, fontSize = 14.sp, color = colors.ink2)
         }
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                value,
-                fontFamily = Obs.mono,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.ink,
-            )
+            Text(value, fontFamily = Obs.mono, fontSize = 26.sp, fontWeight = FontWeight.Medium, color = colors.ink)
             Spacer(Modifier.width(4.dp))
             Text(unit, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
         }
-        if (delta != null) {
-            val sign = if (delta >= 0) "+" else ""
-            Text(
-                "$sign${"%.0f".format(delta)}% vs base",
-                fontFamily = Obs.mono,
-                fontSize = 10.sp,
-                color = tone,
-            )
-        }
-        if (detail != null) {
-            Text(detail, fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
-        }
-        if (series.size > 1) {
-            Sparkline(series = series, accent = tone, baseline = baseline, trace = colors.rule)
+        Text(about, fontFamily = Obs.prose, fontSize = 12.sp, color = colors.tone(delta, deltaGoodWhenPositive).let { if (it == colors.chart) colors.ink2 else it })
+        if (window != null && samples.size > 1) {
+            SampleLine(samples, window, 44.dp, pad)
+            Row(Modifier.fillMaxWidth()) {
+                Text(hm(window.start, offsetAt(window.start)), Modifier.weight(1f), fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
+                Text(hm(window.end, offsetAt(window.end)), fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
+            }
         }
     }
 }

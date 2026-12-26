@@ -12,11 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -24,14 +20,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import md.thomas.openoura.ble.LivePulse
-import md.thomas.openoura.core.Core
 import md.thomas.openoura.data.Sample
 import md.thomas.openoura.data.Signals
 import md.thomas.openoura.data.TimeWindow
@@ -45,21 +38,16 @@ import md.thomas.openoura.data.VitalKind
 @Composable
 internal fun PulseCard(
     pulse: LivePulse?,
-    refresh: Any?,
+    /** The last day of measurements, and when it was read. */
+    lately: Signals?,
+    now: Double,
     onMeasure: () -> Unit,
     onStop: () -> Unit,
     onOpen: () -> Unit,
     onBreathe: () -> Unit,
 ) {
     val colors = Obs.colors
-    val context = LocalContext.current
-    var day by remember { mutableStateOf<Signals?>(null) }
-    var now by remember { mutableStateOf(System.currentTimeMillis() / 1000.0) }
-    LaunchedEffect(refresh, pulse?.busy) {
-        now = System.currentTimeMillis() / 1000.0
-        day = withContext(Dispatchers.IO) { Core.signals(context, now - 24 * TimeWindow.HOUR, now) }
-    }
-    val today = day?.of(VitalKind.HEART_RATE).orEmpty()
+    val today = remember(lately, now) { lately?.of(VitalKind.HEART_RATE).orEmpty().filter { it.at >= now - 24 * TimeWindow.HOUR } }
     val live = pulse?.takeIf { it.busy || it.bpm != null }
     // What was just measured stays until something newer has been synced.
     val last = pulse?.beats?.lastOrNull()?.takeIf { pulse.bpm != null && it.at > (today.lastOrNull()?.at ?: 0.0) }
@@ -84,9 +72,9 @@ internal fun PulseCard(
             }
             if (live?.phase == LivePulse.Phase.MEASURING) {
                 val start = live.beats.first().at
-                Line(live.beats, TimeWindow(start + LivePulse.SECONDS, LivePulse.SECONDS.toDouble()))
+                SampleLine(live.beats, TimeWindow(start + LivePulse.SECONDS, LivePulse.SECONDS.toDouble()))
             } else if (today.size > 1) {
-                Line(today, TimeWindow(now, 24 * TimeWindow.HOUR))
+                SampleLine(today, TimeWindow(now, 24 * TimeWindow.HOUR))
                 Row(Modifier.fillMaxWidth()) {
                     Text("last 24 hours", Modifier.weight(1f), fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
                     Text("Zoom in ›", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.link)
@@ -109,14 +97,15 @@ internal fun PulseCard(
     }
 }
 
+/** Single measurements as a small line, with [pad] of room above and below. A silence is a gap. */
 @Composable
-private fun Line(samples: List<Sample>, window: TimeWindow) {
+internal fun SampleLine(samples: List<Sample>, window: TimeWindow, height: Dp = 56.dp, pad: Double = 2.0) {
     val colors = Obs.colors
-    Canvas(Modifier.fillMaxWidth().height(56.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(height)) {
         val points = Timeline.thinned(samples.filter { window.shows(it.at) }, Timeline.bin(window.width, 240))
         if (points.isEmpty()) return@Canvas
-        val low = points.minOf { it.value } - 2
-        val high = points.maxOf { it.value } + 2
+        val low = points.minOf { it.value } - pad
+        val high = points.maxOf { it.value } + pad
         fun at(s: Sample) = Offset(
             (size.width * (s.at - window.start) / window.width).toFloat(),
             (size.height * (1 - (s.value - low) / (high - low))).toFloat(),

@@ -57,7 +57,6 @@ fun TodayCard(
     val profile = s.activityProfile[day].orEmpty()
     val sessions = s.workoutsOn(day)
 
-    val metrics = night?.metrics
     Column(modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             // The newest day there is, which after a week without a sync is not today.
@@ -71,8 +70,8 @@ fun TodayCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             BigLine(
-                value = if (metrics != null) fmtMinutes(metrics.asleepMin) else fmtHours(night?.inBedH),
-                unit = if (metrics != null || night == null) "asleep" else "in bed",
+                value = night?.asleepMin?.let(::fmtMinutes) ?: fmtHours(night?.inBedH),
+                unit = if (night?.asleepMin != null || night == null) "asleep" else "in bed",
                 aside = night?.let { "${it.start ?: "—"} → ${it.end ?: "—"}" },
             )
             val stages = night?.stages

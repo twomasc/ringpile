@@ -89,7 +89,7 @@ fun AllDaysScreen(s: Summary, onOpenDay: (String) -> Unit, onBack: () -> Unit) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(day, fontFamily = Obs.mono, fontSize = 13.sp, color = colors.ink)
                         Text(
-                            night?.metrics?.let { "${fmtMinutes(it.asleepMin)} asleep" } ?: "${fmtHours(night?.inBedH)} in bed",
+                            night?.asleepMin?.let { "${fmtMinutes(it)} asleep" } ?: "${fmtHours(night?.inBedH)} in bed",
                             fontFamily = Obs.mono,
                             fontSize = 13.sp,
                             color = colors.ink2,

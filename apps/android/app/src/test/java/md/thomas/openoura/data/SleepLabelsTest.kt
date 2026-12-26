@@ -50,6 +50,33 @@ class SleepLabelsTest {
     }
 
     @Test
+    fun `a sleep the ring missed is told, moved and removed`() {
+        val cet = { _: Double -> 3600.0 }
+        val noon = unixOf(day, 12 * 60, cet)
+        val night = sleep(unixOf(day, 0, cet), 7.0, "00:00", "07:00")
+        val book = SleepBook().add(day, "23:30", "07:15", emptyList(), noon, cet).book!!
+        val own = book.added.single()
+        assertEquals(7.75 * 3600, own.to - own.from, 1e-9)
+        assertEquals(unixOf(day, 7 * 60 + 15, cet), own.to, 1e-9)
+        assertEquals(own, book.addedOf(night))
+        assertEquals("07:30", book.add(day, "23:30", "07:30", listOf(night.copy(added = true)), noon, cet, old = own).book!!.added.single().end)
+        assertEquals(SleepBook(), book.takeBack(own))
+        assertTrue("00:00 to 07:00" in SleepBook().add(day, "06:00", "08:00", listOf(night), noon, cet).refused!!)
+        assertEquals("That has not happened yet.", SleepBook().add(day, "13:00", "14:00", emptyList(), noon, cet).refused)
+        assertNull(SleepBook().add(day, "08:00", "08:05", emptyList(), noon, cet).book)
+        assertTrue("\"added\"" in SummaryJson.encodeToString(SleepBook.serializer(), book))
+    }
+
+    @Test
+    fun `a time is found on the clock of its own day`() {
+        // Copenhagen, the night the clocks went back: 00:30 was still summer time, 07:00 was not.
+        val change = 1_792_890_000.0 // 2026-10-25 01:00 UTC
+        val clock = { at: Double -> if (at < change) 7200.0 else 3600.0 }
+        assertEquals(change - 2.5 * 3600, unixOf("2026-10-25", 30, clock), 1e-9)
+        assertEquals(change + 5 * 3600, unixOf("2026-10-25", 7 * 60, clock), 1e-9)
+    }
+
+    @Test
     fun `the sleeps beside the night can be reached`() {
         val night = sleep(100_000.0, 7.5, "23:30", "07:00")
         assertEquals(listOf(sofa), Summary(nights = listOf(night, sofa)).otherSleepOn(day))

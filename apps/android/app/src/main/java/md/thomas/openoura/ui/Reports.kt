@@ -36,6 +36,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
 import md.thomas.openoura.data.sameSleep
+import md.thomas.openoura.data.AddedSleep
+import md.thomas.openoura.store.ZoneLog
+import java.time.LocalDate
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -116,9 +119,10 @@ fun DayReportScreen(
     // The day it was opened on, and from there a day at a time. Back leaves the page.
     var day by rememberSaveable(opened) { mutableStateOf(opened) }
     var sleep by rememberSaveable(opened) { mutableStateOf(startOnSleep) }
-    val days = remember(s, sleeps) { (s.days + sleeps.labels.map { it.day }).toSortedSet() }
-    val before = days.headSet(day).lastOrNull()
-    val after = days.tailSet(day).firstOrNull { it != day }
+    // Every day from the first, with the ring on or not: what it missed can be added on any of them.
+    val first = remember(s, sleeps) { (s.days + sleeps.labels.map { it.day }).minOrNull() ?: opened }
+    val before = LocalDate.parse(day).minusDays(1).toString().takeIf { it >= first }
+    val after = LocalDate.parse(day).plusDays(1).toString().takeIf { it <= LocalDate.now().toString() }
     var picked by remember(day) { mutableStateOf<NightRow?>(null) }
     val list = remember(day, sleep) { LazyListState() }
 
@@ -172,9 +176,19 @@ fun DayReportScreen(
                     }
                 }
                 if (night == null) {
-                    item { EmptyNote("No sleep recorded for this day.") }
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            EmptyNote("No sleep recorded for this day.")
+                            AddSleep(day, sleeps, s.nights, main = true) { book, at -> picked = at; onSleeps(book) }
+                        }
+                    }
                 } else {
-                    item { key(day, found.indexOf(night)) { SleepReport(s, night) { CorrectSleep(night, day, sleeps) { picked = night; onSleeps(it) } } } }
+                    item { key(day, found.indexOf(night)) { SleepReport(s, night) {
+                        val own = sleeps.addedOf(night)
+                        if (own != null) OwnSleep(own, night, day, sleeps, s.nights) { picked = night; onSleeps(it) }
+                        if (!night.added) CorrectSleep(night, day, sleeps) { picked = night; onSleeps(it) }
+                        AddSleep(day, sleeps, s.nights, main = false) { book, at -> picked = at; onSleeps(book) }
+                    } } }
                 }
             } else {
                 item { ActivityReport(s, day, moves, onMoves) }
@@ -232,6 +246,75 @@ private fun CorrectSleep(sleep: NightRow, day: String, sleeps: SleepBook, onSlee
     }
 }
 
+/** A sleep that was told: its times can be changed, and it can be taken out again. */
+@Composable
+private fun OwnSleep(own: AddedSleep, night: NightRow, day: String, sleeps: SleepBook, known: List<NightRow>, onSleeps: (SleepBook) -> Unit) {
+    val context = LocalContext.current
+    val offsetAt = remember { ZoneLog.clock(context) }
+    var refused by remember(own) { mutableStateOf<String?>(null) }
+    fun change(start: String, end: String) {
+        val to = sleeps.add(day, start, end, known, System.currentTimeMillis() / 1000.0, offsetAt, old = own)
+        refused = to.refused
+        to.book?.let(onSleeps)
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Said(if (night.added) "Added by you." else "You added ${own.start} to ${own.end}, and the ring has found some of it too.", strong = true)
+        if (night.added) Ends("Began", own.start, "Woke", own.end, onFrom = { change(it, own.end) }, onTo = { change(own.start, it) })
+        refused?.let { Said(it) }
+        ActionRow("Remove what I added") { onSleeps(sleeps.takeBack(own)) }
+    }
+}
+
+/** For a sleep the ring did not find. [main]: there is none this day, so it is probably the night. */
+@Composable
+private fun AddSleep(day: String, sleeps: SleepBook, known: List<NightRow>, main: Boolean, onAdd: (SleepBook, NightRow) -> Unit) {
+    val context = LocalContext.current
+    val offsetAt = remember { ZoneLog.clock(context) }
+    var open by rememberSaveable(day) { mutableStateOf(false) }
+    var from by rememberSaveable(day) { mutableStateOf(if (main) "23:00" else "14:00") }
+    var to by rememberSaveable(day) { mutableStateOf(if (main) "07:00" else "14:30") }
+    var refused by remember(day, from, to) { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ActionRow(if (open) "Do not add a sleep" else "Add a sleep the ring missed") { open = !open }
+        if (!open) return@Column
+        Said("When was it? It counts on $day, the day you woke.", strong = true)
+        Ends("Began", from, "Woke", to, onFrom = { from = it }, onTo = { to = it })
+        refused?.let { Said(it, strong = true) }
+        BigButton("Add ${fmtMinutes(Math.floorMod(minuteOf(to) - minuteOf(from), 1440).toDouble())} of sleep", enabled = true) {
+            val now = sleeps.add(day, from, to, known, System.currentTimeMillis() / 1000.0, offsetAt)
+            refused = now.refused
+            now.book?.let { open = false; onAdd(it, it.added.last().let { a -> NightRow(startUnix = a.from, endUnix = a.to) }) }
+        }
+    }
+}
+
+/** For a walk, a run or a ride the ring did not notice. */
+@Composable
+private fun AddMove(day: String, moves: MoveBook, known: List<ActivitySpell>, onMoves: (MoveBook) -> Unit) {
+    val context = LocalContext.current
+    val offsetAt = remember { ZoneLog.clock(context) }
+    val kinds = Move.entries - Move.NOTHING
+    var open by rememberSaveable(day) { mutableStateOf(false) }
+    var kind by rememberSaveable(day) { mutableStateOf(Move.WALK) }
+    var from by rememberSaveable(day) { mutableStateOf("12:00") }
+    var to by rememberSaveable(day) { mutableStateOf("12:30") }
+    var refused by remember(day, from, to) { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ActionRow(if (open) "Do not add an activity" else "Add an activity the ring missed") { open = !open }
+        if (!open) return@Column
+        Said("What was it, and when?", strong = true)
+        Segmented(options = kinds.map { it.label }, selectedIndex = kinds.indexOf(kind), onSelect = { kind = kinds[it] })
+        Ends("From", from, "To", to, onFrom = { from = it }, onTo = { to = it })
+        refused?.let { Said(it, strong = true) }
+        BigButton("Add ${fmtMinutes(Math.floorMod(minuteOf(to) - minuteOf(from), 1440).toDouble())}, ${kind.label.lowercase()}", enabled = true) {
+            val now = moves.add(day, from, to, kind, known, System.currentTimeMillis() / 1000.0, offsetAt)
+            refused = now.refused
+            now.book?.let { open = false; onMoves(it) }
+        }
+        Said("How hard it was is not known, so the app counts the usual for a calm one of its kind.")
+    }
+}
+
 @Composable
 fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier, correct: @Composable () -> Unit = {}) {
     val colors = Obs.colors
@@ -255,7 +338,7 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier, corr
         ReadoutRow(
             listOf(
                 fmtHours(night.inBedH) to "in bed",
-                fmtMinutes(metrics?.asleepMin) to "asleep",
+                fmtMinutes(metrics?.asleepMin ?: night.asleepMin) to "asleep",
                 (night.efficiency?.let { "${it.roundToInt()}%" } ?: "-") to "efficiency",
                 (night.start ?: "-") to "bedtime",
             )
@@ -297,7 +380,10 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier, corr
             )
         } else {
             // Too little heart rate that night to stage it. Say so rather than draw an empty frame.
-            EmptyNote("Not enough heart rate from this night to work out sleep stages.")
+            EmptyNote(
+                if (night.added) "The ring has too little from this sleep for stages. It counts in your sleep and your sleep debt."
+                else "Not enough heart rate from this night to work out sleep stages."
+            )
             night.series?.let { if (it.hr.size > 1) Polysomnograph(night) }
         }
 
@@ -379,7 +465,7 @@ private fun SpellRow(spell: ActivitySpell, day: String, moves: MoveBook, onMoves
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SessionRow(move?.label ?: spell.label, said?.saidMinutes ?: spell.minutes, said?.saidStart ?: spell.start, Modifier.weight(1f))
+            SessionRow((move?.label ?: spell.label) + if (said?.added == true) ", added" else "", said?.saidMinutes ?: spell.minutes, said?.saidStart ?: spell.start, Modifier.weight(1f))
             Chevron(open)
         }
         if (open) Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -394,6 +480,10 @@ private fun SpellRow(spell: ActivitySpell, day: String, moves: MoveBook, onMoves
                 "From", from, "To", said?.until ?: clock(minuteOf(from) + spell.minutes),
                 onFrom = { onMoves(moves.correct(day, spell, start = it)) }, onTo = { onMoves(moves.correct(day, spell, end = it)) },
             )
+            if (said?.added == true) {
+                ActionRow("Remove what I added") { onMoves(moves.takeBack(said)) }
+                return@Column
+            }
             ActionRow("It was not exercise") { onMoves(moves.say(day, spell, Move.NOTHING)) }
             if (said != null) ActionRow("Back to the app's guess") { onMoves(moves.say(day, spell, null)) }
         }
@@ -443,6 +533,7 @@ fun ActivityReport(s: Summary, day: String, moves: MoveBook, onMoves: (MoveBook)
             }
             EmptyNote("Ten minutes or more at the effort of a brisk walk, or harder. Tap one to say what it was or when: your answers are what the app can learn from.")
         }
+        AddMove(day, moves, spells, onMoves)
         val nothing = moves.nothingOn(day)
         if (nothing.isNotEmpty()) {
             Rule("not exercise")

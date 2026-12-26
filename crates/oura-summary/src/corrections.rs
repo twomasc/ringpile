@@ -1,7 +1,8 @@
 //! What the wearer says the guesses should have been.
 //!
 //! Two files beside the database, written by the app: `sleep_labels.json` (this was no sleep; I woke
-//! at another time) and `movement.json` (this was a ride; it was nothing; it lasted longer). They
+//! at another time; I slept here too) and `movement.json` (this was a ride; it was nothing; it lasted
+//! longer; I ran here and the ring saw none of it). They
 //! are applied before anything is worked out, so every number follows. The ring's readings are never
 //! touched, and both files keep the guess beside the answer, for tuning the guesses later.
 //!
@@ -15,6 +16,8 @@ use serde_json::Value;
 
 /// What is left beside a cut is only a sleep of its own from half an hour up.
 const LEAST_SLEEP_S: f64 = 1800.0;
+/// A nap somebody remembers can be shorter than one worth guessing.
+const LEAST_ADDED_S: f64 = 600.0;
 const MOST_SLEEP_S: f64 = 20.0 * 3600.0;
 /// A bound found this far from where it was when it was corrected is another sleep's.
 const SAME_BOUND_S: f64 = 3.0 * 3600.0;
@@ -32,6 +35,8 @@ pub struct Sleep {
     /// Awake though it looked like sleep, in order.
     pub awake: Vec<(f64, f64)>,
     pub times: Vec<Times>,
+    /// Slept though the ring found none, in order.
+    pub added: Vec<(f64, f64)>,
 }
 
 fn load(db: &Path, name: &str) -> Value {
@@ -52,11 +57,14 @@ pub fn read_sleep(db: &Path) -> Sleep {
     let list = |key: &str| v[key].as_array().cloned().unwrap_or_default();
     let mut awake: Vec<(f64, f64)> = list("labels").iter().filter_map(stretch).collect();
     awake.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut added: Vec<(f64, f64)> =
+        list("added").iter().filter_map(stretch).filter(|(a, b)| (LEAST_ADDED_S..=MOST_SLEEP_S).contains(&(b - a))).collect();
+    added.sort_by(|a, b| a.0.total_cmp(&b.0));
     let times = list("times")
         .iter()
         .filter_map(|t| Some(Times { found: stretch(t)?, start: t["start_unix"].as_f64(), end: t["end_unix"].as_f64() }))
         .collect();
-    Sleep { awake, times }
+    Sleep { awake, times, added }
 }
 
 impl Sleep {
@@ -102,16 +110,30 @@ enum Said {
     Nothing,
     /// No steps in it.
     Ride,
+    Run,
     Other,
+}
+
+impl Said {
+    /// What a minute costs when the ring saw nothing of it: the low end of the usual tables.
+    fn usual_met(self) -> f64 {
+        match self {
+            Said::Nothing => 1.0,
+            Said::Ride => 5.0,
+            Said::Run => 8.0,
+            Said::Other => 3.5,
+        }
+    }
 }
 
 /// What was said about movement, by minute since 1970 on the wearer's clock.
 #[derive(Default)]
-pub struct Moves(BTreeMap<i64, (Said, bool)>);
+pub struct Moves(BTreeMap<i64, (Said, Option<f64>)>, BTreeMap<i64, usize>);
 
 pub fn read_moves(db: &Path) -> Moves {
     let mut out = BTreeMap::new();
-    for l in load(db, "movement.json")["labels"].as_array().into_iter().flatten() {
+    let mut stretches = BTreeMap::new();
+    for (i, l) in load(db, "movement.json")["labels"].as_array().into_iter().flatten().enumerate() {
         let Some((found, minutes)) = local_minute(l).zip(l["minutes"].as_i64()) else { continue };
         let said_minutes = l["said_minutes"].as_i64();
         let from = l["said_start"].as_str().and_then(hm).map_or(found, |m| {
@@ -121,13 +143,18 @@ pub fn read_moves(db: &Path) -> Moves {
         let kind = match l["move"].as_str() {
             Some("NOTHING") => Said::Nothing,
             Some("CYCLE") => Said::Ride,
+            Some("RUN") => Said::Run,
             _ => Said::Other,
         };
+        // Only a stretch whose times were given is lifted: there the ring missed some of it, or, when
+        // nothing was found at all, the whole of it.
+        let least = said_minutes.map(|_| if minutes == 0 { kind.usual_met() } else { 3.0 });
         for m in from..from + said_minutes.unwrap_or(minutes).clamp(0, 1440) {
-            out.insert(m, (kind, said_minutes.is_some()));
+            out.insert(m, (kind, least));
+            stretches.insert(m, if least.is_some() { i + 1 } else { 0 });
         }
     }
-    Moves(out)
+    Moves(out, stretches)
 }
 
 fn hm(s: &str) -> Option<i64> {
@@ -146,10 +173,20 @@ impl Moves {
     pub fn met(&self, minute: i64, met: f64) -> (f64, bool) {
         match self.0.get(&minute) {
             Some((Said::Nothing, _)) => (met.min(1.2), false),
-            // Only a stretch whose times were corrected is lifted: there the ring missed some of it.
-            Some((kind, corrected)) => (if *corrected { met.max(3.0) } else { met }, *kind != Said::Ride),
+            Some((kind, least)) => (least.map_or(met, |l| met.max(l)), *kind != Said::Ride),
             None => (met, true),
         }
+    }
+
+    /// Which stretch with told times a minute is in, 0 for none: a ride told until noon and the walk
+    /// from two minutes past are two.
+    pub fn stretch(&self, minute: i64) -> usize {
+        self.1.get(&minute).copied().unwrap_or(0)
+    }
+
+    /// The minutes that count although the ring may have sent nothing for them.
+    pub fn told(&self) -> impl Iterator<Item = i64> + '_ {
+        self.0.iter().filter(|(_, (kind, least))| *kind != Said::Nothing && least.is_some()).map(|(m, _)| *m)
     }
 }
 
@@ -160,7 +197,7 @@ mod tests {
     const H: f64 = 3600.0;
 
     fn awake(a: &[(f64, f64)]) -> Sleep {
-        Sleep { awake: a.iter().map(|(a, b)| (a * H, b * H)).collect(), times: vec![] }
+        Sleep { awake: a.iter().map(|(a, b)| (a * H, b * H)).collect(), ..Default::default() }
     }
     fn hours(v: Option<Vec<(f64, f64)>>) -> Option<Vec<(f64, f64)>> {
         v.map(|v| v.into_iter().map(|(a, b)| (a / H, b / H)).collect())
@@ -185,15 +222,16 @@ mod tests {
 
     #[test]
     fn only_the_wrong_end_is_moved_and_only_on_the_same_sleep() {
-        let woke = Sleep { awake: vec![], times: vec![Times { found: (23.0 * H, 31.0 * H), start: None, end: Some(30.0 * H) }] };
+        let one = |t: Times| Sleep { times: vec![t], ..Default::default() };
+        let woke = one(Times { found: (23.0 * H, 31.0 * H), start: None, end: Some(30.0 * H) });
         assert_eq!(hours(woke.of(23.0 * H, 31.0 * H)), Some(vec![(23.0, 30.0)]));
         // The start is still the ring's to move.
         assert_eq!(hours(woke.of(23.5 * H, 31.25 * H)), Some(vec![(23.5, 30.0)]));
         assert_eq!(woke.of(47.0 * H, 55.0 * H), None);
         // A nap corrected to end at 15 was later joined to the night: the night does not end at 15.
-        let nap = Sleep { awake: vec![], times: vec![Times { found: (14.0 * H, 16.0 * H), start: None, end: Some(15.0 * H) }] };
+        let nap = one(Times { found: (14.0 * H, 16.0 * H), start: None, end: Some(15.0 * H) });
         assert_eq!(nap.of(14.0 * H, 31.0 * H), None);
-        let backwards = Sleep { awake: vec![], times: vec![Times { found: (23.0 * H, 24.0 * H), start: Some(23.9 * H), end: None }] };
+        let backwards = one(Times { found: (23.0 * H, 24.0 * H), start: Some(23.9 * H), end: None });
         assert_eq!(backwards.of(23.0 * H, 24.0 * H), None);
     }
 
@@ -207,6 +245,7 @@ mod tests {
                 {"day":"1970-01-02","start":"10:00","minutes":20,"move":"NOTHING"},
                 {"day":"1970-01-02","start":"12:00","minutes":20,"move":"CYCLE"},
                 {"day":"1970-01-02","start":"00:05","minutes":10,"move":"WALK","said_start":"23:55","said_minutes":30},
+                {"day":"1970-01-02","start":"18:00","minutes":0,"move":"RUN","said_start":"18:00","said_minutes":15},
                 {"day":"nonsense"}]}"#,
         )
         .unwrap();
@@ -218,6 +257,9 @@ mod tests {
         assert_eq!(m.met(1435, 1.4), (3.0, true));
         assert_eq!(m.met(1464, 4.0), (4.0, true));
         assert_eq!(m.met(1465, 1.4), (1.4, true));
+        // A run the ring saw nothing of. Only told times are filled in, not a kind alone.
+        assert_eq!(m.met(1440 + 1080, 1.1), (8.0, true));
+        assert_eq!(m.told().count(), 30 + 15);
         assert_eq!(read_moves(Path::new("/nowhere/oura.db")).met(5, 2.0), (2.0, true));
         let _ = std::fs::remove_dir_all(&dir);
     }

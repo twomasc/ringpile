@@ -81,7 +81,7 @@ object Reminders {
     }
 
     private fun title(night: NightRow): String {
-        val asleep = night.metrics?.asleepMin
+        val asleep = night.asleepMin
         val time = asleep ?: ((night.inBedH ?: 0.0) * 60)
         val total = time.roundToInt()
         return "${total / 60} h ${total % 60} min ${if (asleep != null) "asleep" else "in bed"}"

@@ -1,5 +1,6 @@
 package md.thomas.openoura.ui
 
+import md.thomas.openoura.data.How
 import md.thomas.openoura.data.MoveBook
 import md.thomas.openoura.data.SleepBook
 import androidx.compose.foundation.background
@@ -72,7 +73,7 @@ fun TodayCard(
             BigLine(
                 value = night?.asleepMin?.let(::fmtMinutes) ?: fmtHours(night?.inBedH),
                 unit = if (night?.asleepMin != null || night == null) "asleep" else "in bed",
-                aside = night?.let { "${it.start ?: "—"} → ${it.end ?: "—"}" },
+                aside = night?.let { "${it.start ?: "-"} → ${it.end ?: "-"}" },
             )
             val stages = night?.stages
             if (stages != null && stages.size > 1) {
@@ -195,8 +196,7 @@ fun IllnessCard(illness: IllnessResult, modifier: Modifier = Modifier) {
             Box(Modifier.size(8.dp).background(tone, CircleShape))
         }
         Text(illnessCopy(illness), fontFamily = Obs.prose, fontSize = 14.sp, color = colors.ink)
-        if (illness.available) EmptyNote("Compared with your own last nights. A hint, not a diagnosis.")
-        if (!illness.available) return@Column
+        if (!illness.available) return@Column HowLink(How.SYMPTOMS)
         for (b in illness.biomarkers) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -216,6 +216,7 @@ fun IllnessCard(illness: IllnessResult, modifier: Modifier = Modifier) {
                 RangeTrack(b.value, b.lower, b.upper, b.indicatesSymptoms)
             }
         }
+        HowLink(How.SYMPTOMS)
     }
 }
 
@@ -246,7 +247,8 @@ fun CardioCard(
         }
         // From age, sex and weight alone: until those are the wearer's own, it is someone else's.
         if (profileKnown) {
-            fitness?.vo2max?.let { ObsStat("vo₂max, from your profile", "%.1f".format(it)) }
+            fitness?.vo2max?.let { ObsStat("VO₂max, from your profile", "%.1f".format(it)) }
+            HowLink(How.FITNESS)
         } else {
             EmptyNote("Calories and fitness need your age, height and weight.")
             ActionRow("Fill in your profile", go = true, onClick = onOpenProfile)
@@ -272,7 +274,7 @@ internal fun illnessCopy(illness: IllnessResult): String = when (illness.status)
 internal fun biomarkerName(type: String): String = when (type) {
     "AverageBreath" -> "respiratory rate"
     "LowestHeartRate" -> "lowest heart rate"
-    "AverageHrv" -> "hrv"
+    "AverageHrv" -> "HRV"
     "TemperatureDeviation" -> "skin temp deviation"
     else -> type
 }

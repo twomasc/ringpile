@@ -1,5 +1,7 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.ui.platform.LocalDensity
+import md.thomas.openoura.data.How
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -61,7 +63,7 @@ internal enum class Span(val label: String, val days: Int?) {
 
 /** One nightly number over time: last night against the usual, where it is going, and what it was. */
 @Composable
-fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: () -> Unit) {
+fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean) {
     val colors = Obs.colors
     val context = LocalContext.current
     var span by rememberSaveable { mutableStateOf(if (startOnDay && kind.hasDay) Span.DAY else LastView.span(context, kind)) }
@@ -70,7 +72,7 @@ fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: (
     val spans = Span.entries.filter { it != Span.DAY || kind.hasDay }
     var picked by remember(span, trends) { mutableStateOf<Night?>(null) }
 
-    Sheet(kind.heading, onBack) {
+    Sheet(kind.heading) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 40.dp),
@@ -83,6 +85,7 @@ fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: (
             )
             if (span == Span.DAY) {
                 if (kind == VitalKind.ENERGY) EnergyDays(s) else DayTimeline(kind, refresh = s)
+                HowLink(How.of(kind))
                 return@Column
             }
             Text(kind.caption, fontFamily = Obs.prose, fontSize = 14.sp, lineHeight = 20.sp, color = colors.ink2)
@@ -114,6 +117,7 @@ fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: (
                         "The grey band is where most of your ${kind.noun}s lie.".takeIf { usual != null && trends.spread != null },
                     ).joinToString(" ")
                 )
+                HowLink(How.of(kind))
                 InThisStretch(kind, shown)
             }
             if (kind == VitalKind.READINESS) {
@@ -230,20 +234,28 @@ private fun Bars(kind: VitalKind, bars: List<Bar>) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (b in bars) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(b.name, Modifier.width(76.dp), fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2, maxLines = 1)
-                Box(Modifier.weight(1f)) {
-                    Box(
-                        Modifier.fillMaxWidth(if (hi - lo < 1e-6) 0.6f else (0.2 + 0.8 * (b.value - lo) / room).toFloat())
-                            .height(14.dp).background(colors.muted.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
-                    )
-                }
-                Text(
-                    fmt(b.value, kind.decimals.coerceAtLeast(1)), Modifier.width(54.dp),
-                    fontFamily = Obs.mono, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    color = colors.ink, textAlign = TextAlign.End, maxLines = 1,
+                @Composable
+                fun bar() = Box(
+                    Modifier.fillMaxWidth(if (hi - lo < 1e-6) 0.6f else (0.2 + 0.8 * (b.value - lo) / room).toFloat())
+                        .height(if (b.note == null) 14.dp else 8.dp).background(colors.muted.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
                 )
-                b.note?.let {
-                    Text(it, Modifier.width(76.dp), fontFamily = Obs.mono, fontSize = 10.sp, color = colors.muted, textAlign = TextAlign.End, maxLines = 1)
+                val figure = fmt(b.value, kind.decimals.coerceAtLeast(1))
+                if (b.note == null) {
+                    // The columns grow with the text, or it is cut.
+                    val large = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                    Text(b.name, Modifier.width(36.dp * large), fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2, maxLines = 1)
+                    Box(Modifier.weight(1f)) { bar() }
+                    Text(
+                        figure, Modifier.width(50.dp * large), fontFamily = Obs.mono, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        color = colors.ink, textAlign = TextAlign.End, maxLines = 1,
+                    )
+                } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
+                        Text(b.name, fontFamily = Obs.mono, fontSize = 13.sp, color = colors.ink)
+                        Text(b.note, Modifier.weight(1f), fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
+                        Text(figure, fontFamily = Obs.mono, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.ink)
+                    }
+                    bar()
                 }
             }
         }

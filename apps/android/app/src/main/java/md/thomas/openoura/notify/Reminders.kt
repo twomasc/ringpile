@@ -1,5 +1,6 @@
 package md.thomas.openoura.notify
 
+import md.thomas.openoura.ui.Route
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -29,7 +30,8 @@ enum class Reminder(val pref: String, val channel: String, val title: String, va
     NO_SYNC("remind.no-sync", "ring", "No sync", "When nothing has come from the ring for a day, or the backup keeps failing."),
 }
 
-data class Nudge(val about: Reminder, val title: String, val text: String, val mark: String)
+/** [opens] is the page that it is about. */
+data class Nudge(val about: Reminder, val title: String, val text: String, val mark: String, val opens: Route = Route.Sync)
 
 object Reminders {
     private const val DAY_MS = 24L * 3_600_000
@@ -77,7 +79,7 @@ object Reminders {
         val end = night.end ?: return null
         val minutesAgo = now.hour * 60 + now.minute - end.split(":").let { it[0].toInt() * 60 + it[1].toInt() }
         if (minutesAgo < 20) return null
-        return Nudge(Reminder.MORNING, title(night), text(night, s), today)
+        return Nudge(Reminder.MORNING, title(night), text(night, s), today, Route.DayReport(today, sleep = true))
     }
 
     private fun title(night: NightRow): String {
@@ -117,7 +119,7 @@ object Reminders {
         val mark = "backup ${doneMs ?: 0}"
         if (!on || problem == null || told == mark) return null
         if (doneMs != null && nowMs - doneMs < 3 * DAY_MS) return null
-        return Nudge(Reminder.NO_SYNC, "The backup is not being saved", "Open Settings in Ringpile to see why.", mark)
+        return Nudge(Reminder.NO_SYNC, "The backup is not being saved", "Open Settings in Ringpile to see why.", mark, Route.Settings)
     }
 
     private fun show(context: Context, nudge: Nudge): Boolean {
@@ -134,8 +136,9 @@ object Reminders {
             }
         )
         val open = PendingIntent.getActivity(
-            context, 0,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            // One for each kind: Android does not see a difference in what an intent carries.
+            context, nudge.about.ordinal,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.OPEN, nudge.opens.format()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         manager.notify(

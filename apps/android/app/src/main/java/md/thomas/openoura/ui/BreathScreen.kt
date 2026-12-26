@@ -1,5 +1,8 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.mutableLongStateOf
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -69,11 +72,20 @@ private val MINUTES = listOf(1, 3, 5, 10)
 
 /** A breathing exercise with the pulse beside it, and what it did to pulse and HRV. */
 @Composable
-fun BreathScreen(ring: RingSync, onBack: () -> Unit) {
+fun BreathScreen(ring: RingSync) {
     val run = ring.breath
-    val leave = { if (run != null) ring.leaveBreathing() else onBack() }
-    BackHandler(enabled = run != null) { leave() }
-    Sheet("Breathing", leave) {
+    val context = LocalContext.current
+    var asked by remember { mutableLongStateOf(0L) }
+    BackHandler(enabled = run != null) {
+        val now = System.currentTimeMillis()
+        val underWay = run?.startedAt != null && run.result == null
+        // An edge touched by a resting hand is not a wish to stop.
+        if (underWay && now - asked > 3000) {
+            asked = now
+            Toast.makeText(context, "Go back once more to stop", Toast.LENGTH_SHORT).show()
+        } else ring.leaveBreathing()
+    }
+    Sheet("Breathing") {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 40.dp),

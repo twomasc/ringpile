@@ -1,5 +1,9 @@
 package md.thomas.openoura.ui
 
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -158,11 +162,17 @@ internal fun Field(
     keyboard: KeyboardOptions = KeyboardOptions.Default,
     shownAs: VisualTransformation = VisualTransformation.None,
     align: TextAlign = TextAlign.Start,
+    /** A tap takes the whole of it, so that typing replaces it: for a number, where nobody edits a digit. */
+    whole: Boolean = false,
 ) {
     val colors = Obs.colors
     var here by remember { mutableStateOf(false) }
+    var held by remember { mutableStateOf(TextFieldValue(value)) }
+    if (held.text != value) held = TextFieldValue(value, TextRange(value.length))
+    // The tap that gives the focus places the cursor after it, so the whole is taken once that is done.
+    if (whole) LaunchedEffect(here) { if (here) { delay(60); held = held.copy(selection = TextRange(0, held.text.length)) } }
     BasicTextField(
-        value = value, onValueChange = onChange, singleLine = true,
+        value = held, onValueChange = { held = it; if (it.text != value) onChange(it.text) }, singleLine = true,
         keyboardOptions = keyboard, visualTransformation = shownAs,
         textStyle = TextStyle(fontFamily = Obs.mono, fontSize = 16.sp, color = colors.ink, textAlign = align),
         cursorBrush = SolidColor(colors.ink),

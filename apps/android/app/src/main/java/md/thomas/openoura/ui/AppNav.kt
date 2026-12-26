@@ -1,5 +1,15 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import md.thomas.openoura.data.How
+import md.thomas.openoura.ble.BlePermissions
+import kotlinx.coroutines.delay
+import java.time.LocalDate
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -43,6 +53,8 @@ sealed interface Route {
     data object SleepDebt : Route
     data class Vital(val kind: VitalKind, val day: Boolean = false) : Route
     data object Settings : Route
+    /** How a number is worked out, or the list of them. */
+    data class Explain(val how: How?) : Route
 
     /** One line that [parse] reads back, so the place survives a rotation, dark mode and a killed process. */
     fun format(): String = when (this) {
@@ -55,13 +67,16 @@ sealed interface Route {
         SleepDebt -> "debt"
         is Vital -> "vital ${kind.name}" + if (day) " day" else ""
         Settings -> "settings"
+        is Explain -> "how" + how?.let { " ${it.name}" }.orEmpty()
     }
 
     companion object {
-        fun parse(line: String): Route {
-            val parts = line.split(" ")
-            return when (parts[0]) {
-                "day" -> DayReport(parts[1], parts[2].toBoolean())
+        /** A line that makes no sense is the front page: other apps can send one too. */
+        fun parse(line: String): Route = runCatching { read(line.split(" ")) }.getOrDefault(Home)
+
+        private fun read(parts: List<String>): Route =
+            when (parts[0]) {
+                "day" -> DayReport(LocalDate.parse(parts[1]).toString(), parts[2].toBoolean())
                 "days" -> AllDays
                 "sync" -> Sync
                 "breathe" -> Breathe
@@ -69,32 +84,59 @@ sealed interface Route {
                 "debt" -> SleepDebt
                 "vital" -> Vital(VitalKind.valueOf(parts[1]), parts.getOrNull(2) == "day")
                 "settings" -> Settings
+                "how" -> Explain(parts.getOrNull(1)?.let(How::valueOf))
                 else -> Home
             }
-        }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) {
+fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: () -> Unit = {}, modifier: Modifier = Modifier) {
     val colors = Obs.colors
     val context = LocalContext.current
     // Where the user has been: back goes one step, from a day to the list it was opened from.
     var trail by rememberSaveable { mutableStateOf(listOf(Route.Home.format())) }
     val route = Route.parse(trail.last())
-    fun go(to: Route) { trail = trail + to.format() }
-    // The front page and the list of days stand where they were left when coming back to them.
+    // Every page on the way stands as it was left when one comes back to it: how far down, and what was open.
     val places = rememberSaveableStateHolder()
-    fun back() {
-        if (trail.size < 2) return
-        if (route == Route.AllDays) places.removeState("days")
-        trail = trail.dropLast(1)
+    fun place(step: Int) = "$step ${trail[step]}"
+    fun cutTo(size: Int) {
+        for (step in size until trail.size) places.removeState(place(step))
+        trail = trail.take(size)
+    }
+    fun back() { if (trail.size > 1) cutTo(trail.size - 1) }
+    fun go(to: Route) {
+        // To a page that is on the way already is back to it, so that no one walks in circles.
+        val on = trail.indexOf(to.format())
+        if (on > 0) cutTo(on)
+        trail = trail + to.format()
     }
     var profileKnown by remember { mutableStateOf(ProfileStore.path(context).exists()) }
     var healthNote by remember { mutableStateOf<String?>(null) }
     var healthExportEnabled by remember { mutableStateOf(HealthExport.isEnabled(context)) }
 
     BackHandler(enabled = trail.size > 1) { back() }
+
+    LaunchedEffect(asked) {
+        if (asked == null) return@LaunchedEffect
+        cutTo(1)
+        go(asked)
+        onAsked()
+    }
+
+    // Pulled down on the front page. The mark goes again by itself: the line under the name says the rest.
+    val pull = rememberPullToRefreshState()
+    var pulled by remember { mutableStateOf(false) }
+    var wanted by remember { mutableStateOf(false) }
+    if (pulled) LaunchedEffect(Unit) { delay(1200); pulled = false }
+    fun syncFromHere() {
+        // What is missing has to be asked for, and that page knows how.
+        if (!ring.hasStoredKey() || !BlePermissions.granted(context)) return go(Route.Sync)
+        pulled = true
+        wanted = true
+        if (!ring.busy) ring.sync()
+    }
 
     // Opportunistic refresh on launch and when returning to the app — the same policy as
     // iOS's scenePhase hook, now routed through the same WorkManager worker as every other
@@ -141,8 +183,13 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
     val empty = s == null && (route is Route.DayReport || route == Route.AllDays || route is Route.Vital)
     if (empty || (route == Route.SleepDebt && s?.sleepDebt == null)) LaunchedEffect(route) { back() }
 
+    CompositionLocalProvider(LocalHow provides { go(Route.Explain(it)) }) {
+    places.SaveableStateProvider(place(trail.lastIndex)) {
     when (val r = route) {
-        Route.Home -> places.SaveableStateProvider("home") { RootScreen(
+        Route.Home -> PullToRefreshBox(
+            isRefreshing = pulled, onRefresh = ::syncFromHere, state = pull,
+            indicator = { PullToRefreshDefaults.Indicator(pull, pulled, Modifier.align(Alignment.TopCenter), containerColor = colors.raised, color = colors.ink) },
+        ) { RootScreen(
             vm = vm,
             s = s,
             syncBusy = ring.busy,
@@ -163,6 +210,9 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             moves = ring.moves,
             sleeps = ring.sleeps,
             onOpenSettings = { go(Route.Settings) },
+            trouble = ring.trouble?.takeIf { wanted && !ring.busy && !pulled }?.let {
+                syncFace(false, false, null, it, ring.lastSuccessfulSyncAtMs, hasNights = true, System.currentTimeMillis()).title + "."
+            },
             modifier = base,
         ) }
 
@@ -174,36 +224,32 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             sleeps = ring.sleeps,
             onMoves = { ring.say(it); vm.reload() },
             onSleeps = { ring.say(it); vm.reload() },
-            onBack = ::back,
+            loading = vm.loading,
             modifier = base,
         )
 
-        Route.AllDays -> if (s != null) places.SaveableStateProvider("days") { AllDaysScreen(
-            s = s,
-            onOpenDay = { go(Route.DayReport(it, true)) },
-            onBack = ::back,
-        ) }
+        Route.AllDays -> if (s != null) AllDaysScreen(s = s, onOpenDay = { go(Route.DayReport(it, true)) })
 
         Route.SleepDebt -> {
             val debt = s?.sleepDebt
-            if (debt != null) SleepDebtScreen(debt, ::back)
+            if (debt != null) SleepDebtScreen(debt)
         }
 
         is Route.Vital -> if (s != null) VitalTrendScreen(
             s = s,
             kind = r.kind,
             startOnDay = r.day,
-            onBack = ::back,
         )
 
-        Route.Breathe -> BreathScreen(ring, ::back)
+        Route.Breathe -> BreathScreen(ring)
 
         Route.Sync -> SyncScreen(
             ring = ring,
             s = s,
-            onBack = ::back,
             onOpenSettings = { go(Route.Settings) },
         )
+
+        is Route.Explain -> HowScreen(r.how, onOpen = { go(Route.Explain(it)) }, onOpenAll = { go(Route.Explain(null)) })
 
         Route.Settings -> SettingsScreen(
             ring = ring,
@@ -215,7 +261,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
                 profileKnown = ProfileStore.path(context).exists()
                 vm.reload()
             },
-            onBack = ::back,
+            onOpenHow = { go(Route.Explain(null)) },
         )
 
         Route.Profile -> ProfileScreen(
@@ -246,6 +292,8 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             healthNote = healthNote,
             onBack = ::back,
         )
+    }
+    }
     }
     }
 }

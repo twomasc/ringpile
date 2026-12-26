@@ -1,5 +1,7 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.foundation.clickable
+import md.thomas.openoura.data.How
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -63,6 +65,7 @@ fun EnergyCard(s: Summary, day: String, today: Boolean, onOpen: () -> Unit) {
     val chart = remember(s.energy, day) { EnergyChart(s.energy, day, offsetAt) }
     val at = hm(energy.endUnix, offsetAt(energy.endUnix))
     Column(Modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxWidth().clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             ObsTag("energy left")
             Text(if (today) "at $at" else "$day $at", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
@@ -72,14 +75,12 @@ fun EnergyCard(s: Summary, day: String, today: Boolean, onOpen: () -> Unit) {
             Text(energy.word, Modifier.padding(bottom = 6.dp), fontFamily = Obs.serif, fontSize = 20.sp, color = colors.ink)
         }
         EnergyDayChart(chart, 150.dp)
+        }
         againstUsual(energy, usual)?.let { Said(it) }
         Folded("Where it went", tookTheMost(energy)) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 EnergyParts(energy, overnight(s, day))
-                Said(
-                    "It starts at your readiness and follows your movement and pulse, up to the newest reading from the ring. " +
-                        "The amounts are Ringpile's own judgement, not a measurement of your body, and not medical advice."
-                )
+                HowLink(How.ENERGY)
             }
         }
         ActionRow("Energy over time", go = true, onClick = onOpen)

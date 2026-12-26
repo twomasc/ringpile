@@ -1,5 +1,13 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -8,15 +16,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,11 +33,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import md.thomas.openoura.data.NightRow
@@ -47,10 +50,9 @@ import kotlin.math.roundToInt
 // One deliberate divergence, already noted in docs/clients.md: the web has a hover
 // crosshair, while touch clients use a drag scrubber. Same idea, adapted to the input.
 
-private val GUTTER_W = 76.dp
-private val HYP_H = 84.dp
+private val HYP_H = 104.dp
+private val STAGE_LINE = 7.dp
 private val LANE_H = 44.dp
-private val AXIS_H = 18.dp
 
 private class SignalLane(val v: List<Double>, val color: Color, val dp: Int, val span: List<Double>)
 private class Lane(val label: String, val unit: String, val signal: SignalLane?, val stages: List<Int>?)
@@ -63,72 +65,49 @@ fun Polysomnograph(night: NightRow, modifier: Modifier = Modifier) {
 
     val win = remember(night) { nightWindow(night) }
     var cursorF by remember { mutableStateOf<Float?>(null) }
-
-    val totalH = lanes.fold(0.dp) { acc, l -> acc + if (l.stages != null) HYP_H else LANE_H } + AXIS_H
-    val density = LocalDensity.current
-    var plotWidthPx by remember { mutableFloatStateOf(1f) }
-    val bubbleHalfWidthPx = with(density) { 18.dp.toPx() }
+    var bubble by remember { mutableIntStateOf(0) }
+    val hours = remember(win) { hourTicks(win).map { (it - win.a).toFloat() / win.span } }
 
     Box(
         modifier
             .fillMaxWidth()
-            .height(totalH)
-            .onSizeChanged { plotWidthPx = max(1f, it.width - with(density) { GUTTER_W.toPx() }) }
+            .semantics { contentDescription = "The night from ${clockAt(win, 0.0)} to ${clockAt(win, 1.0)}: " + lanes.joinToString { it.label } }
             .pointerInput(lanes.size) {
-                val gutterPx = with(density) { GUTTER_W.toPx() }
-                val plotPx = max(1f, size.width - gutterPx)
                 // Sideways only: a drag up or down is the page's, or it cannot be scrolled past.
                 detectHorizontalDragGestures(
-                    onDragStart = { pos ->
-                        cursorF = ((pos.x - gutterPx) / plotPx).coerceIn(0f, 1f)
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        cursorF = ((change.position.x - gutterPx) / plotPx).coerceIn(0f, 1f)
-                    },
+                    onDragStart = { pos -> cursorF = (pos.x / size.width).coerceIn(0f, 1f) },
+                    onHorizontalDrag = { change, _ -> cursorF = (change.position.x / size.width).coerceIn(0f, 1f) },
                     onDragEnd = { cursorF = null },
                     onDragCancel = { cursorF = null },
                 )
             }
     ) {
-        Column(Modifier.fillMaxSize()) {
-            lanes.forEachIndexed { i, lane ->
-                LaneRow(lane, cursorF)
-                if (i < lanes.size - 1) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(0.5.dp)
-                            .background(colors.rule.copy(alpha = 0.25f))
-                    )
-                }
-            }
-            AxisRow(win)
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (lane in lanes) LaneRow(lane, cursorF, hours)
+            ClockRow(win)
         }
 
         cursorF?.let { f ->
-            // The scrubber overlay sits above the lanes, inset past the label gutter so
-            // its x maps 1:1 onto the plot area the lanes draw into.
-            Box(Modifier.padding(start = GUTTER_W).fillMaxSize()) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val x = size.width * f
-                    val h = size.height - with(density) { AXIS_H.toPx() }
-                    drawLine(colors.ink.copy(alpha = 0.85f), Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
-                }
+            Canvas(Modifier.matchParentSize()) {
+                val x = size.width * f
+                drawLine(colors.ink.copy(alpha = 0.85f), Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+            }
+            Box(Modifier.matchParentSize()) {
                 Text(
                     text = clockAt(win, f.toDouble()),
+                    // On the finger's side of the line until there is no more room, and never outside the chart.
                     modifier = Modifier
-                        .offset {
-                            // centre the bubble on the cursor, clamped inside the plot
-                            val half = bubbleHalfWidthPx
-                            IntOffset(
-                                ((plotWidthPx * f) - half).toInt().coerceIn(0, (plotWidthPx - half * 2).toInt().coerceAtLeast(0)),
-                                0,
-                            )
+                        .layout { measurable, constraints ->
+                            val placed = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                            bubble = placed.width
+                            layout(constraints.maxWidth, placed.height) {
+                                placed.place((constraints.maxWidth * f - bubble / 2f).toInt().coerceIn(0, max(0, constraints.maxWidth - bubble)), 0)
+                            }
                         }
                         .background(colors.ink, RoundedCornerShape(4.dp))
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                     fontFamily = Obs.mono,
-                    fontSize = 10.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.paper,
                 )
@@ -137,22 +116,19 @@ fun Polysomnograph(night: NightRow, modifier: Modifier = Modifier) {
     }
 }
 
+/** What it is and its number on a line of their own, so that no text size can cut them, and the chart in full width under it. */
 @Composable
-private fun LaneRow(lane: Lane, cursorF: Float?) {
+private fun LaneRow(lane: Lane, cursorF: Float?, hours: List<Float>) {
     val colors = Obs.colors
-    val h = if (lane.stages != null) HYP_H else LANE_H
-    Row(Modifier.fillMaxWidth().height(h)) {
-        Column(Modifier.width(GUTTER_W)) {
-            Text(lane.label, fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
-            Text(
-                gutterValue(lane, cursorF),
-                fontFamily = Obs.mono,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.ink,
-            )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+            Text(lane.label, Modifier.weight(1f), fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2)
+            Text(gutterValue(lane, cursorF), fontFamily = Obs.mono, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.ink, maxLines = 1)
         }
-        Box(Modifier.weight(1f).height(h)) {
+        Box(Modifier.fillMaxWidth().height(if (lane.stages != null) HYP_H else LANE_H)) {
+            Canvas(Modifier.fillMaxSize()) {
+                for (h in hours) drawLine(colors.rule.copy(alpha = 0.5f), Offset(size.width * h, 0f), Offset(size.width * h, size.height), 0.5.dp.toPx())
+            }
             when {
                 lane.stages != null -> HypnoCanvas(lane.stages, colors)
                 lane.signal != null -> SignalCanvas(lane.signal, colors.rule)
@@ -161,26 +137,35 @@ private fun LaneRow(lane: Lane, cursorF: Float?) {
     }
 }
 
+/** From when to when, and the whole hours between them that there is room for. */
 @Composable
-private fun AxisRow(win: NightWindow) {
+private fun ClockRow(win: NightWindow) {
     val colors = Obs.colors
-    Row(Modifier.fillMaxWidth().height(AXIS_H)) {
-        Box(Modifier.width(GUTTER_W))
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            val ticks = hourTicks(win)
-            Canvas(Modifier.fillMaxSize()) {
-                for (t in ticks) {
-                    val x = size.width * ((t - win.a).toFloat() / win.span)
-                    drawLine(
-                        colors.rule.copy(alpha = 0.5f),
-                        Offset(x, 0f),
-                        Offset(x, size.height * 0.4f),
-                        strokeWidth = 0.5.dp.toPx(),
-                    )
-                }
-            }
+    val measurer = rememberTextMeasurer()
+    val style = TextStyle(fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
+    val high = with(LocalDensity.current) { measurer.measure("00:00", style).size.height.toDp() }
+    Canvas(Modifier.fillMaxWidth().height(high)) {
+        val from = measurer.measure(clockAt(win, 0.0), style.copy(color = colors.ink))
+        val to = measurer.measure(clockAt(win, 1.0), style.copy(color = colors.ink))
+        val gap = 8.dp.toPx()
+        drawText(from, topLeft = Offset.Zero)
+        drawText(to, topLeft = Offset(size.width - to.size.width, 0f))
+        for ((x, hour) in hourLabels(win, size.width, from.size.width + gap, to.size.width + gap) { measurer.measure(it, style).size.width + gap }) {
+            val text = measurer.measure(hour, style)
+            drawText(text, topLeft = Offset(x - text.size.width / 2f, 0f))
         }
     }
+}
+
+/** The hours that fit between the two ends, every one of them or every second, third or fourth: where on [width], and what it says. */
+internal fun hourLabels(win: NightWindow, width: Float, left: Float, right: Float, wide: (String) -> Float): List<Pair<Float, String>> {
+    val all = hourTicks(win).map { width * (it - win.a) / win.span to "%02d".format(it / 60 % 24) }
+    for (every in 1..4) {
+        val some = all.filter { (it.second.toInt()) % every == 0 }
+            .filter { (x, says) -> x - wide(says) / 2 >= left && x + wide(says) / 2 <= width - right }
+        if (some.zipWithNext().all { (a, b) -> b.first - a.first >= (wide(a.second) + wide(b.second)) / 2 }) return some
+    }
+    return emptyList()
 }
 
 /** Stepped clinical hypnogram: y = stage level (Awake top → Deep bottom), coloured runs. */
@@ -189,8 +174,9 @@ private fun HypnoCanvas(stages: List<Int>, colors: ObsColors) {
     Canvas(Modifier.fillMaxSize()) {
         val n = stages.size
         if (n <= 1) return@Canvas
-        val padT = 8f
-        val plotH = size.height - 16f
+        val thick = STAGE_LINE.toPx()
+        val padT = thick / 2
+        val plotH = size.height - thick
         fun lvl(c: Int) = when (c) { 1 -> 3f; 2 -> 2f; 3 -> 1f; else -> 0f }
         fun yOf(l: Float) = padT + l / 3f * plotH
         fun xOf(i: Int) = size.width * i / (n - 1).toFloat()
@@ -212,7 +198,8 @@ private fun HypnoCanvas(stages: List<Int>, colors: ObsColors) {
             prev?.let { p ->
                 drawLine(colors.rule.copy(alpha = 0.6f), Offset(x1, p), Offset(x1, y), strokeWidth = 0.8.dp.toPx())
             }
-            drawLine(colors.stage(code), Offset(x1, y), Offset(x2, y), strokeWidth = 2.5.dp.toPx())
+            // A short awakening is narrower than it is thick, and still has to be seen.
+            drawLine(colors.stage(code), Offset(x1, y), Offset(max(x2, x1 + 1.5.dp.toPx()), y), strokeWidth = thick)
             prev = y
             i = j
         }

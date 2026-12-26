@@ -1,5 +1,7 @@
 package md.thomas.openoura.ui
 
+import kotlinx.coroutines.NonCancellable
+import androidx.activity.compose.BackHandler
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -52,10 +54,10 @@ import md.thomas.openoura.notify.Reminders
 
 /** What can be set, with how it stands now on every line; the long parts fold out. */
 @Composable
-fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfile: () -> Unit, onOpenRing: () -> Unit, onRestored: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfile: () -> Unit, onOpenRing: () -> Unit, onRestored: () -> Unit, onOpenHow: () -> Unit) {
     val context = LocalContext.current
     val backedUp = rememberSaveable { Backup.state(context).on }
-    Sheet("Settings", onBack) {
+    Sheet("Settings") {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 40.dp),
@@ -84,6 +86,7 @@ fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfi
             CompanionPart()
 
             Rule("about")
+            ActionRow("How the numbers are worked out", go = true, onClick = onOpenHow)
             AboutPart()
         }
     }
@@ -153,11 +156,12 @@ private fun BackupInside(state: Backup.State, onState: (Backup.State) -> Unit, o
     var found by remember { mutableStateOf<Pair<Uri, Boolean>?>(null) }
 
     fun work(saying: String, what: suspend () -> String?) {
+        // Leaving the page does not stop it halfway: a restore has the app read the new data when it is done.
         working = saying
         note = null
         scope.launch {
             note = try {
-                withContext(Dispatchers.IO) { what() }
+                withContext(Dispatchers.IO + NonCancellable) { what() }
             } catch (e: Exception) {
                 e.message ?: e.toString()
             }
@@ -166,23 +170,26 @@ private fun BackupInside(state: Backup.State, onState: (Backup.State) -> Unit, o
         }
     }
 
-    fun place(uri: Uri?) {
+    fun place(uri: Uri?, locked: Boolean) {
         if (uri == null) return
-        val chosen = password.takeIf { lock }
+        // Android may have closed the app behind its file picker, and the password is not kept anywhere.
+        if (locked && password.isEmpty()) { lock = true; note = "Nothing was saved: the app was closed meanwhile. Type the password again."; return }
+        val chosen = password.takeIf { locked }
         password = ""; again = ""; lock = false
         work("saving…") {
             Backup.turnOn(context, uri, chosen)
             Backup.writeNow(context)?.let { "It could not be saved there: $it" }
         }
     }
-    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Backup.MIME), ::place)
-    val createLocked = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Backup.LOCKED_MIME), ::place)
+    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Backup.MIME)) { place(it, locked = false) }
+    val createLocked = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Backup.LOCKED_MIME)) { place(it, locked = true) }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) work("looking at the file…") { found = uri to Backup.isLocked(context, uri); null }
     }
 
     val waiting = working
     val chosen = found
+    BackHandler(enabled = waiting == null && (chosen != null || (lock && !state.on))) { found = null; lock = false; password = ""; again = "" }
     if (waiting != null) {
         Said(waiting, strong = true)
         return

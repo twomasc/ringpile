@@ -78,6 +78,8 @@ fun RootScreen(
     moves: MoveBook,
     sleeps: SleepBook,
     onOpenSettings: () -> Unit,
+    /** Why the sync that was asked for here came to nothing. */
+    trouble: String?,
     modifier: Modifier = Modifier,
 ) {
     val colors = Obs.colors
@@ -106,6 +108,7 @@ fun RootScreen(
                 onOpenSync = onOpenSync,
                 onOpenSettings = onOpenSettings,
             )
+            if (trouble != null) Said("$trouble Tap Ring to see more.")
         }
 
         if (!DB.file(context).exists() && s?.nights.isNullOrEmpty()) {

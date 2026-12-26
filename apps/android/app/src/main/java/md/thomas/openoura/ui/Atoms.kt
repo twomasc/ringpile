@@ -1,5 +1,9 @@
 package md.thomas.openoura.ui
 
+import md.thomas.openoura.data.minuteOf
+import md.thomas.openoura.data.clock
+import androidx.compose.ui.semantics.Role
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import md.thomas.openoura.data.Sample
 import md.thomas.openoura.data.TimeWindow
 import androidx.compose.foundation.background
@@ -131,18 +135,17 @@ fun SessionRow(label: String, durationMin: Int, startHM: String, modifier: Modif
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            actLabel(label),
-            fontFamily = Obs.mono,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = colors.ink,
-        )
-        Spacer(Modifier.weight(1f))
-        Text("$durationMin min", fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2)
-        Text(startHM, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(actLabel(label), fontFamily = Obs.mono, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.ink)
+            Text(fromTo(startHM, durationMin), fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2)
+        }
+        Text("$durationMin min", fontFamily = Obs.mono, fontSize = 13.sp, color = colors.ink, maxLines = 1, softWrap = false)
     }
 }
+
+/** `07:30 → 08:30` */
+internal fun fromTo(startHM: String, minutes: Int): String =
+    if (Regex("\\d\\d:\\d\\d").matches(startHM)) "$startHM → ${clock(minuteOf(startHM) + minutes)}" else startHM
 
 /** Capitalise an activity label's first letter for display. Port of `actLabel`. */
 fun actLabel(s: String): String = if (s.isEmpty()) s else s[0].uppercase() + s.substring(1)
@@ -182,12 +185,13 @@ fun fmtAgo(ms: Long): String {
     }
 }
 
-/** The way back, with room for a thumb. */
+/** The way back, with room for a thumb. It does what the phone's own back does, whatever that is just now. */
 @Composable
-fun BackLabel(onBack: () -> Unit) {
+fun BackLabel() {
+    val phone = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     Text(
         "‹ Back",
-        modifier = Modifier.clickable(onClick = onBack).padding(vertical = 14.dp),
+        modifier = Modifier.clickable(role = Role.Button) { phone?.onBackPressed() }.padding(vertical = 14.dp),
         fontFamily = Obs.prose,
         fontSize = 15.sp,
         color = Obs.colors.ink2,

@@ -1,5 +1,7 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -70,6 +72,8 @@ private fun clock(at: Double, offset: Double, format: DateTimeFormatter): String
 
 internal fun hm(at: Double, offset: Double): String = clock(at, offset, HM)
 
+private val windowSaver = listSaver<TimeWindow?, Double>({ w -> w?.let { listOf(it.end, it.width) }.orEmpty() }, { it.takeIf { it.size == 2 }?.let { (end, width) -> TimeWindow(end, width) } })
+
 private val WIDTHS = listOf(24.0 to "24 h", 6.0 to "6 h", 1.0 to "1 h")
 
 /** Every measurement of one kind on a timeline: a day, zoomed as far in as ten minutes. */
@@ -79,7 +83,8 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
     val context = LocalContext.current
     val offsetAt = remember { ZoneLog.clock(context) }
     var now by remember { mutableDoubleStateOf(System.currentTimeMillis() / 1000.0) }
-    var window by remember(kind) { mutableStateOf<TimeWindow?>(null) }
+    // Kept for the one who looks something up and comes back.
+    var window by rememberSaveable(kind, stateSaver = windowSaver) { mutableStateOf<TimeWindow?>(null) }
     var signals by remember(kind) { mutableStateOf<Signals?>(null) }
     // What has been read reaches past the window on both sides, so a drag has something to show.
     var read by remember(kind) { mutableStateOf<TimeWindow?>(null) }

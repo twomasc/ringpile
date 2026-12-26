@@ -1,5 +1,8 @@
 package md.thomas.openoura.ui
 
+import md.thomas.openoura.data.How
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +51,7 @@ import kotlin.math.roundToInt
 
 /** A full-screen destination with the standard back affordance. */
 @Composable
-fun Sheet(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
+fun Sheet(title: String, content: @Composable () -> Unit) {
     val colors = Obs.colors
     Column(Modifier.fillMaxSize().background(colors.paper)) {
         Row(
@@ -56,7 +59,7 @@ fun Sheet(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            BackLabel(onBack)
+            BackLabel()
             Text(
                 title,
                 fontFamily = Obs.serif,
@@ -71,9 +74,9 @@ fun Sheet(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
 
 /** Every day, newest first — mini hypnogram plus steps/kcal, opening the full report. */
 @Composable
-fun AllDaysScreen(s: Summary, onOpenDay: (String) -> Unit, onBack: () -> Unit) {
+fun AllDaysScreen(s: Summary, onOpenDay: (String) -> Unit) {
     val colors = Obs.colors
-    Sheet("All days", onBack) {
+    Sheet("All days") {
         LazyColumn(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -120,11 +123,11 @@ fun AllDaysScreen(s: Summary, onOpenDay: (String) -> Unit, onBack: () -> Unit) {
 }
 
 @Composable
-fun SleepDebtScreen(debt: SleepDebtSummary, onBack: () -> Unit) {
+fun SleepDebtScreen(debt: SleepDebtSummary) {
     val colors = Obs.colors
     val context = LocalContext.current
     var cumulative by remember { mutableStateOf(LastView.debtCumulative(context)) }
-    Sheet("Sleep debt", onBack) {
+    Sheet("Sleep debt") {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 40.dp),
@@ -168,17 +171,8 @@ fun SleepDebtScreen(debt: SleepDebtSummary, onBack: () -> Unit) {
                     )
                 }
             }
-            Rule("how it works")
-            Text(
-                "Every sleep session is grouped by the morning you woke on, naps included, " +
-                    "and compared against a nightly need personalised from your own last 90 " +
-                    "days (outlier-filtered, clamped to 7–9 h, rounded to 15 minutes). A night " +
-                    "never sets its own need. The window is the last ${debt.windowDays} days " +
-                    "and needs at least five with data; right now ${debt.validDays} qualify.",
-                fontFamily = Obs.prose,
-                fontSize = 14.sp,
-                color = colors.ink2,
-            )
+            Said("You need about ${fmtMinutes(debt.needH * 60)} a night. There is sleep from ${debt.validDays} of the last ${debt.windowDays} days, naps included.")
+            HowLink(How.SLEEP_DEBT)
         }
     }
 }
@@ -198,28 +192,38 @@ fun ProfileScreen(
     onBack: () -> Unit,
 ) {
     val colors = Obs.colors
-    var sex by remember { mutableStateOf(initial?.sex ?: "M") }
-    var age by remember { mutableStateOf((initial?.age ?: 30.0).roundToInt().toString()) }
-    var heightCm by remember {
+    var sex by rememberSaveable { mutableStateOf(initial?.sex ?: "M") }
+    var age by rememberSaveable { mutableStateOf((initial?.age ?: 30.0).roundToInt().toString()) }
+    var heightCm by rememberSaveable {
         mutableStateOf(((initial?.heightM ?: 1.78) * 100).roundToInt().toString())
     }
-    var weightKg by remember { mutableStateOf((initial?.weightKg ?: 75.0).roundToInt().toString()) }
-    var ringSize by remember { mutableStateOf((initial?.ringSize ?: 10.0).roundToInt().toString()) }
-    val saved = remember { mutableStateOf(false) }
+    var weightKg by rememberSaveable { mutableStateOf((initial?.weightKg ?: 75.0).roundToInt().toString()) }
+    var ringSize by rememberSaveable { mutableStateOf((initial?.ringSize ?: 10.0).roundToInt().toString()) }
+    var saved by rememberSaveable { mutableStateOf(false) }
+    var touched by rememberSaveable { mutableStateOf(false) }
+    val missing = missingIn(age, heightCm, weightKg, ringSize)
 
     fun commit() {
         onSave(
             Profile(
                 sex = sex,
-                age = age.toDoubleOrNull() ?: 30.0,
-                heightM = (heightCm.toDoubleOrNull() ?: 178.0) / 100,
-                weightKg = weightKg.toDoubleOrNull() ?: 75.0,
-                ringSize = ringSize.toDoubleOrNull() ?: 10.0,
+                age = age.toDouble(),
+                heightM = heightCm.toDouble() / 100,
+                weightKg = weightKg.toDouble(),
+                ringSize = ringSize.toDouble(),
             )
         )
+        saved = true
+        touched = false
+    }
+    val change = { saved = false; touched = true }
+    // Going back keeps what was changed. Only when it can not be kept is one asked to look again, once.
+    var warned by remember(age, heightCm, weightKg, ringSize) { mutableStateOf(false) }
+    BackHandler(enabled = touched) {
+        if (missing == null) { commit(); onBack() } else if (warned) onBack() else warned = true
     }
 
-    Sheet("Profile", onBack) {
+    Sheet("Profile") {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 40.dp),
@@ -238,17 +242,18 @@ fun ProfileScreen(
                 Segmented(
                     options = listOf("M", "F", "O"),
                     selectedIndex = listOf("M", "F", "O").indexOf(sex).coerceAtLeast(0),
-                    onSelect = { sex = listOf("M", "F", "O")[it]; saved.value = false },
+                    onSelect = { sex = listOf("M", "F", "O")[it]; change() },
                 )
             }
-            NumberField("Age", age, "years") { age = it; saved.value = false }
-            NumberField("Height", heightCm, "cm") { heightCm = it; saved.value = false }
-            NumberField("Weight", weightKg, "kg") { weightKg = it; saved.value = false }
-            NumberField("Ring size", ringSize, "us") { ringSize = it; saved.value = false }
+            NumberField("Age", age, "years") { age = it; change() }
+            NumberField("Height", heightCm, "cm") { heightCm = it; change() }
+            NumberField("Weight", weightKg, "kg") { weightKg = it; change() }
+            NumberField("Ring size", ringSize, "us") { ringSize = it; change() }
 
             // Said out loud: the fields start out with guesses, and until they are saved the
             // figures built on them are not shown.
-            BigButton(if (saved.value) "Saved" else "Save", enabled = !saved.value) { commit(); saved.value = true }
+            if (missing != null) Said(if (warned) "$missing Go back once more to leave it as it was." else missing, strong = true)
+            BigButton(if (saved) "Saved" else "Save", enabled = !saved && missing == null) { commit() }
 
             // Not finished: Android is never asked for the permissions this needs, so nothing
             // was read or written, whatever the switch said.
@@ -287,6 +292,18 @@ fun ProfileScreen(
     }
 }
 
+/** What keeps the profile from being saved: a guess in its place would end up in the figures. */
+internal fun missingIn(age: String, heightCm: String, weightKg: String, ringSize: String): String? {
+    fun off(value: String, within: ClosedFloatingPointRange<Double>) = value.toDoubleOrNull()?.let { it !in within } ?: true
+    return when {
+        off(age, 5.0..120.0) -> "Fill in your age in years."
+        off(heightCm, 80.0..250.0) -> "Fill in your height in centimetres."
+        off(weightKg, 20.0..350.0) -> "Fill in your weight in kilos."
+        off(ringSize, 4.0..16.0) -> "Fill in your ring's size, from 4 to 16."
+        else -> null
+    }
+}
+
 @Composable
 private fun NumberField(label: String, value: String, unit: String, onChange: (String) -> Unit) {
     val colors = Obs.colors
@@ -294,7 +311,7 @@ private fun NumberField(label: String, value: String, unit: String, onChange: (S
         Text(label, Modifier.weight(1f), fontFamily = Obs.prose, fontSize = 15.sp, color = colors.ink)
         Field(
             value, { new -> onChange(new.filter { it.isDigit() || it == '.' }) }, "$label, $unit", Modifier.width(96.dp),
-            keyboard = KeyboardOptions(keyboardType = KeyboardType.Number), align = TextAlign.End,
+            keyboard = KeyboardOptions(keyboardType = KeyboardType.Number), align = TextAlign.End, whole = true,
         )
         Spacer(Modifier.width(8.dp))
         Text(unit, Modifier.width(52.dp), fontFamily = Obs.prose, fontSize = 13.sp, color = colors.ink2)

@@ -1,5 +1,7 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.foundation.clickable
+import md.thomas.openoura.data.How
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +33,7 @@ import kotlin.math.roundToInt
 fun ReadinessCard(readiness: Readiness, day: String, today: Boolean, series: List<Double>, onOpen: () -> Unit) {
     val colors = Obs.colors
     Column(Modifier.fillMaxWidth().obsCard(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxWidth().clickable(onClick = onOpen), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             ObsTag("readiness")
             if (!today) Text(day, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
@@ -40,10 +43,11 @@ fun ReadinessCard(readiness: Readiness, day: String, today: Boolean, series: Lis
             Text(readiness.word, Modifier.padding(bottom = 6.dp), fontFamily = Obs.serif, fontSize = 20.sp, color = colors.ink)
         }
         if (series.size > 1) Sparkline(series = series, accent = colors.good, trace = colors.rule, modifier = Modifier.height(36.dp))
+        }
         Folded("What it is made of", heldBack(readiness)) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (p in readiness.parts) PartRow(p)
-                Said("Ringpile's own recipe, compared with your own last 30 nights. It is not Oura's score, and not medical advice.")
+                HowLink(How.READINESS)
             }
         }
         ActionRow("Readiness over time", go = true, onClick = onOpen)

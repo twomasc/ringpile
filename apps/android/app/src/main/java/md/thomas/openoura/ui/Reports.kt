@@ -1,5 +1,9 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import md.thomas.openoura.data.How
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.Role
 import md.thomas.openoura.data.ActivitySpell
@@ -112,7 +116,7 @@ fun DayReportScreen(
     sleeps: SleepBook,
     onMoves: (MoveBook) -> Unit,
     onSleeps: (SleepBook) -> Unit,
-    onBack: () -> Unit,
+    loading: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = Obs.colors
@@ -123,8 +127,11 @@ fun DayReportScreen(
     val first = remember(s, sleeps) { (s.days + sleeps.labels.map { it.day }).minOrNull() ?: opened }
     val before = LocalDate.parse(day).minusDays(1).toString().takeIf { it >= first }
     val after = LocalDate.parse(day).plusDays(1).toString().takeIf { it <= LocalDate.now().toString() }
-    var picked by remember(day) { mutableStateOf<NightRow?>(null) }
-    val list = remember(day, sleep) { LazyListState() }
+    // Both ends of the sleep that was chosen, which is what tells it from the others.
+    var chosen by rememberSaveable(day) { mutableStateOf<List<Double>?>(null) }
+    val picked = chosen?.let { NightRow(startUnix = it[0], endUnix = it[1]) }
+    fun pick(night: NightRow) { chosen = listOfNotNull(night.startUnix, night.endUnix).takeIf { it.size == 2 } }
+    val list = rememberSaveable(day, sleep, saver = LazyListState.Saver) { LazyListState() }
 
     Column(modifier.fillMaxSize().background(colors.paper)) {
         // Wraps: at a large font size the three do not fit on one line.
@@ -132,7 +139,7 @@ fun DayReportScreen(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            BackLabel(onBack)
+            BackLabel()
             Text(day, Modifier.align(Alignment.CenterVertically).weight(1f), fontFamily = Obs.mono, fontSize = 13.sp, color = colors.muted, maxLines = 1)
             Segmented(
                 options = listOf("Sleep", "Activity"),
@@ -160,7 +167,7 @@ fun DayReportScreen(
                         Segmented(
                             options = found.map { "${it.start} → ${it.end}" },
                             selectedIndex = found.indexOf(night),
-                            onSelect = { picked = found[it] },
+                            onSelect = { pick(found[it]) },
                         )
                     }
                 }
@@ -175,19 +182,21 @@ fun DayReportScreen(
                         Said("Left out of your sleep, HRV, sleep debt and readiness. The guess is kept beside your answer, so the app can get better at it.")
                     }
                 }
-                if (night == null) {
+                if (night == null && loading) {
+                    item { EmptyNote("Reading…") }
+                } else if (night == null) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             EmptyNote("No sleep recorded for this day.")
-                            AddSleep(day, sleeps, s.nights, main = true) { book, at -> picked = at; onSleeps(book) }
+                            AddSleep(day, sleeps, s.nights, main = true) { book, at -> pick(at); onSleeps(book) }
                         }
                     }
                 } else {
                     item { key(day, found.indexOf(night)) { SleepReport(s, night) {
                         val own = sleeps.addedOf(night)
-                        if (own != null) OwnSleep(own, night, day, sleeps, s.nights) { picked = night; onSleeps(it) }
-                        if (!night.added) CorrectSleep(night, day, sleeps) { picked = night; onSleeps(it) }
-                        AddSleep(day, sleeps, s.nights, main = false) { book, at -> picked = at; onSleeps(book) }
+                        if (own != null) OwnSleep(own, night, day, sleeps, s.nights) { pick(night); onSleeps(it) }
+                        if (!night.added) CorrectSleep(night, day, sleeps) { pick(night); onSleeps(it) }
+                        AddSleep(day, sleeps, s.nights, main = false) { book, at -> pick(at); onSleeps(book) }
                     } } }
                 }
             } else {
@@ -224,7 +233,8 @@ private fun Ends(began: String, from: String, ended: String, to: String, onFrom:
 @Composable
 private fun CorrectSleep(sleep: NightRow, day: String, sleeps: SleepBook, onSleeps: (SleepBook) -> Unit) {
     if (sleep.startUnix == null || sleep.endUnix == null) return
-    var open by remember(day) { mutableStateOf(false) }
+    var open by rememberSaveable(day) { mutableStateOf(false) }
+    if (open) BackHandler { open = false }
     var refused by remember(sleep) { mutableStateOf(false) }
     val corrected = sleeps.timesOf(sleep)
     fun put(book: SleepBook) { if (book == sleeps) refused = true else onSleeps(book) }
@@ -243,6 +253,7 @@ private fun CorrectSleep(sleep: NightRow, day: String, sleeps: SleepBook, onSlee
         for (two in Awake.entries.chunked(2)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             for (doing in two) ActionRow(doing.label, modifier = Modifier.weight(1f)) { onSleeps(sleeps.say(day, sleep, doing)) }
         }
+        HowLink(How.ANSWERS, "What your answer does")
     }
 }
 
@@ -271,6 +282,7 @@ private fun AddSleep(day: String, sleeps: SleepBook, known: List<NightRow>, main
     val context = LocalContext.current
     val offsetAt = remember { ZoneLog.clock(context) }
     var open by rememberSaveable(day) { mutableStateOf(false) }
+    if (open) BackHandler { open = false }
     var from by rememberSaveable(day) { mutableStateOf(if (main) "23:00" else "14:00") }
     var to by rememberSaveable(day) { mutableStateOf(if (main) "07:00" else "14:30") }
     var refused by remember(day, from, to) { mutableStateOf<String?>(null) }
@@ -295,6 +307,7 @@ private fun AddMove(day: String, moves: MoveBook, known: List<ActivitySpell>, on
     val offsetAt = remember { ZoneLog.clock(context) }
     val kinds = Move.entries - Move.NOTHING
     var open by rememberSaveable(day) { mutableStateOf(false) }
+    if (open) BackHandler { open = false }
     var kind by rememberSaveable(day) { mutableStateOf(Move.WALK) }
     var from by rememberSaveable(day) { mutableStateOf("12:00") }
     var to by rememberSaveable(day) { mutableStateOf("12:30") }
@@ -335,12 +348,17 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier, corr
     }
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        if (night.start != null && night.end != null) Text(
+            "${night.start} → ${night.end}",
+            Modifier.semantics { contentDescription = "From ${night.start} to ${night.end}" },
+            fontFamily = Obs.mono, fontSize = 30.sp, fontWeight = FontWeight.Medium, color = colors.ink,
+        )
         ReadoutRow(
             listOf(
                 fmtHours(night.inBedH) to "in bed",
                 fmtMinutes(metrics?.asleepMin ?: night.asleepMin) to "asleep",
                 (night.efficiency?.let { "${it.roundToInt()}%" } ?: "-") to "efficiency",
-                (night.start ?: "-") to "bedtime",
+                fmtMinutes(metrics?.wasoMin) to "awake",
             )
         )
         correct()
@@ -354,9 +372,10 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier, corr
                 Text(
                     "sleep score, from published sleep research. It is not Oura's.",
                     Modifier.padding(bottom = 6.dp),
-                    fontFamily = Obs.prose, fontSize = 12.sp, color = colors.muted,
+                    fontFamily = Obs.prose, fontSize = 12.sp, color = colors.ink2,
                 )
             }
+            HowLink(How.SLEEP_SCORE)
         }
 
         if (smoothed != null) {
@@ -378,6 +397,7 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier, corr
                     pct(night.wakePct) to "awake",
                 )
             )
+            HowLink(How.SLEEP, "How sleep and stages are worked out")
         } else {
             // Too little heart rate that night to stage it. Say so rather than draw an empty frame.
             EmptyNote(
@@ -391,7 +411,7 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier, corr
             Rule("details")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ObsStat("time to fall asleep", fmtMinutes(m.solMin))
-                ObsStat("time to first rem", fmtMinutes(m.remLatencyMin))
+                ObsStat("time to first REM", fmtMinutes(m.remLatencyMin))
                 ObsStat("awake in the night", fmtMinutes(m.wasoMin))
                 ObsStat("awakenings", "${m.awakenings}")
                 ObsStat("sleep cycles", "${m.cycles}")
@@ -401,27 +421,20 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier, corr
         }
 
         if (autonomic?.any == true) {
-            Rule("autonomic recovery")
+            Rule("hrv and pulse by stage")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ObsStat("hrv · deep", fmt(autonomic.hrvDeep) + " ms")
-                ObsStat("hrv · light", fmt(autonomic.hrvLight) + " ms")
-                ObsStat("hrv · rem", fmt(autonomic.hrvRem) + " ms")
-                ObsStat("hr · deep", fmt(autonomic.hrDeep) + " bpm")
-                ObsStat("hr · light", fmt(autonomic.hrLight) + " bpm")
-                ObsStat("hr · rem", fmt(autonomic.hrRem) + " bpm")
+                ObsStat("HRV, deep", fmt(autonomic.hrvDeep) + " ms")
+                ObsStat("HRV, light", fmt(autonomic.hrvLight) + " ms")
+                ObsStat("HRV, REM", fmt(autonomic.hrvRem) + " ms")
+                ObsStat("pulse, deep", fmt(autonomic.hrDeep) + " bpm")
+                ObsStat("pulse, light", fmt(autonomic.hrLight) + " bpm")
+                ObsStat("pulse, REM", fmt(autonomic.hrRem) + " bpm")
             }
-            Text(
-                "Deep-sleep HRV is the recovery-relevant number. A single overnight HRV " +
-                    "trend is deliberately not shown: nocturnal HRV is stage-driven, so a " +
-                    "slope tracks stage order rather than recovery.",
-                fontFamily = Obs.prose,
-                fontSize = 12.sp,
-                color = colors.muted,
-            )
+            HowLink(How.HRV, "How HRV is worked out")
         }
 
         metrics?.let { m ->
-            Rule("interpretation")
+            Rule("in words")
             for (line in sleepInterpretation(night, m)) {
                 Text(line, fontFamily = Obs.prose, fontSize = 14.sp, color = colors.ink2)
             }
@@ -457,7 +470,8 @@ private fun StageLegend() {
 private fun SpellRow(spell: ActivitySpell, day: String, moves: MoveBook, onMoves: (MoveBook) -> Unit) {
     val said = moves.of(day, spell)
     val move = said?.move
-    var open by remember(spell.start) { mutableStateOf(false) }
+    var open by rememberSaveable(day, spell.start) { mutableStateOf(false) }
+    if (open) BackHandler { open = false }
     Column {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -524,6 +538,7 @@ fun ActivityReport(s: Summary, day: String, moves: MoveBook, onMoves: (MoveBook)
             )
         }
         EmptyNote("Steps and distance are estimates from how hard you moved, not counted steps.")
+        HowLink(How.ACTIVITY)
 
         val spells = s.activitySpells[day].orEmpty()
         if (spells.isNotEmpty()) {
@@ -601,6 +616,8 @@ fun EmptyNote(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+private fun counted(n: Int, what: String) = if (n == 1) "1 $what" else "$n ${what}s"
+
 private fun pct(v: Double?): String = v?.let { "${it.roundToInt()}%" } ?: "-"
 
 internal fun fmtSteps(steps: Double?): String {
@@ -624,18 +641,18 @@ internal fun sleepInterpretation(night: NightRow, m: md.thomas.openoura.data.Sle
             "falling asleep in ${fmtMinutes(m.solMin)}."
     )
     m.remLatencyMin?.let {
-        out.add("First REM arrived ${fmtMinutes(it)} after sleep onset, across ${m.cycles} cycle(s).")
+        out.add("First REM arrived ${fmtMinutes(it)} after you fell asleep. You went through ${counted(m.cycles, "cycle")} of sleep.")
     }
     out.add(
-        "You were awake for ${fmtMinutes(m.wasoMin)} after first falling asleep, " +
-            "in ${m.awakenings} awakening(s)."
+        if (m.awakenings == 0) "You did not wake up in the night, as far as the ring can tell."
+        else "You were awake for ${fmtMinutes(m.wasoMin)} after first falling asleep, in ${counted(m.awakenings, "awakening")}."
     )
     m.deepFirstHalfPct?.let {
-        val where = if (it >= 60) "front-loaded, as it usually is" else "spread through the night"
+        val where = if (it >= 60) "mostly early in the night, as it usually is" else "spread through the night"
         out.add("Deep sleep was $where (${it.roundToInt()}% of it in the first half).")
     }
     m.remFirstHalfPct?.let {
-        if (it <= 40) out.add("REM was concentrated in the second half, the normal pattern.")
+        if (it <= 40) out.add("REM came mostly in the second half, as it usually does.")
     }
     return out
 }

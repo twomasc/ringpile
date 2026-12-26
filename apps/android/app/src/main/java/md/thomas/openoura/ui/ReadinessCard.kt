@@ -1,6 +1,7 @@
 package md.thomas.openoura.ui
 
 import androidx.compose.foundation.clickable
+import md.thomas.openoura.data.Degrees
 import md.thomas.openoura.data.How
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -112,7 +113,7 @@ internal fun figure(p: ReadinessPart): String {
     fun said(v: Double) = when (p.key) {
         "hrv" -> "${v.roundToInt()} ms"
         "pulse" -> "${v.roundToInt()} bpm"
-        "temperature" -> "${fmt(v, 1)} °C"
+        "temperature" -> "${fmt(Degrees.now.of(v), 1)} ${Degrees.now.unit}"
         else -> fmtMinutes(v)
     }
     return when {

@@ -138,7 +138,7 @@ enum class How(
         listOf(
             "The ring measures it all night. The app evens out single jumps and cuts the night into stretches of 30 measurements.",
             "It finds the highest of each stretch. The night's number is the second highest of those.",
-            "A stretch where it jumps by 2.5 degrees or more is left out: the ring was probably off, or the hand out in the cold.",
+            "A stretch where it jumps by 2.5 °C (4.5 °F) or more is left out: the ring was probably off, or the hand out in the cold.",
         ),
         listOf(
             "It is not your body's temperature and cannot show a fever by itself.",

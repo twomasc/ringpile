@@ -1,6 +1,7 @@
 package md.thomas.openoura.ui
 
 import androidx.compose.ui.platform.LocalDensity
+import md.thomas.openoura.data.Scale
 import md.thomas.openoura.data.How
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -282,9 +283,8 @@ private fun TrendChart(
     val days = ChronoUnit.DAYS.between(from, to).coerceAtLeast(1)
     val low = minOf(nights.minOf { it.value }, band?.first ?: Double.MAX_VALUE)
     val high = maxOf(nights.maxOf { it.value }, band?.second ?: -Double.MAX_VALUE)
-    val pad = ((high - low) * 0.1).coerceAtLeast(if (kind.decimals > 0) 0.1 else 1.0)
-    val bottom = low - pad
-    val top = high + pad
+    val scale = Scale.around(low, high, if (kind.decimals > 0) 0.1 else 1.0)
+    val (bottom, top) = scale
     val left = numberRoom(measurer, label, kind.widest)
 
     fun nearest(x: Float, width: Float, density: Float): Night {
@@ -313,9 +313,8 @@ private fun TrendChart(
         band?.let { (lo, hi) ->
             drawRect(colors.rule.copy(alpha = 0.6f), Offset(left, y(hi)), Size(right - left, y(lo) - y(hi)))
         }
-        for (step in 0..3) {
-            val value = bottom + (top - bottom) * (step + 0.5) / 4
-            val text = measurer.measure(fmt(value, kind.decimals), label)
+        for (value in scale.lines.filter(kind::canBe)) {
+            val text = measurer.measure(fmt(value, scale.decimals), label)
             drawLine(colors.rule, Offset(left, y(value)), Offset(right, y(value)), 0.75.dp.toPx())
             drawText(text, topLeft = Offset(left - text.size.width - 6.dp.toPx(), y(value) - text.size.height / 2))
         }

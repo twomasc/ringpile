@@ -97,4 +97,24 @@ class TimelineTest {
             val local = (it + 2 * hour).toInt(); "%d:%02d".format(local / 3600, local % 3600 / 60)
         })
     }
+
+    @Test
+    fun `numbers beside a chart have a decimal only when they need it`() {
+        assertEquals(0, Scale.around(31.5, 36.1, least = 0.1).decimals)
+        assertEquals(1, Scale.around(34.2, 35.5, least = 0.1).decimals)
+        assertEquals(0, Scale.around(52.0, 88.0, least = 1.0).decimals)
+        for ((low, high) in listOf(31.5 to 36.1, 30.2 to 37.4, 20.0 to 36.0)) {
+            val scale = Scale.around(low, high, least = 0.1)
+            if (scale.decimals == 0) assertTrue(scale.lines.all { kotlin.math.abs(it - Math.round(it)) < 1e-6 })
+        }
+    }
+
+    @Test
+    fun `no line stands where no number can be`() {
+        val lines = Scale.around(82.0, 100.0, least = 1.0).lines
+        assertTrue(lines.last() > 100)
+        assertEquals(100.0, lines.filter(VitalKind.READINESS::canBe).last(), 1e-9)
+        assertEquals(100.0, lines.filter(VitalKind.OXYGEN::canBe).last(), 1e-9)
+        assertEquals(lines, lines.filter(VitalKind.HEART_RATE::canBe))
+    }
 }

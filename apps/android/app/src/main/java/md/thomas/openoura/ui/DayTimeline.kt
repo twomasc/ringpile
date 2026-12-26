@@ -209,7 +209,7 @@ private fun TimeChart(
     val drawn = scale?.let {
         val bottom by animateFloatAsState(it.bottom.toFloat(), tween(220), label = "bottom")
         val top by animateFloatAsState(it.top.toFloat(), tween(220), label = "top")
-        Triple(bottom, top, it.lines)
+        Triple(bottom, top, it)
     }
     // The gestures outlive a recomposition, so they read these and not what they started with.
     val live by rememberUpdatedState(window)
@@ -265,12 +265,12 @@ private fun TimeChart(
             drawText(text, topLeft = Offset(left + (size.width - left - text.size.width) / 2, floor / 2))
             return@Canvas
         }
-        val (bottom, top, lines) = drawn
+        val (bottom, top, marks) = drawn
         fun y(value: Double) = floor - (floor - ceiling) * ((value - bottom) / (top - bottom)).toFloat()
 
-        for (value in lines) {
+        for (value in marks.lines.filter(kind::canBe)) {
             if (y(value) !in ceiling - 1..floor + 1) continue
-            val text = measurer.measure(fmt(value, kind.decimals), label)
+            val text = measurer.measure(fmt(value, marks.decimals), label)
             drawLine(colors.rule, Offset(left, y(value)), Offset(size.width, y(value)), 0.75.dp.toPx())
             drawText(text, topLeft = Offset(left - text.size.width - 6.dp.toPx(), y(value) - text.size.height / 2))
         }

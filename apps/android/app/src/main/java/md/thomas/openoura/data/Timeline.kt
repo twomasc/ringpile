@@ -23,7 +23,7 @@ data class Signals(
     fun of(kind: VitalKind): List<Sample> = when (kind) {
         VitalKind.HRV -> hrv
         VitalKind.HEART_RATE -> hr
-        VitalKind.TEMP -> temp
+        VitalKind.TEMP -> temp.map { if (it.size == 2) listOf(it[0], Degrees.now.of(it[1])) else it }
         VitalKind.OXYGEN -> spo2
         VitalKind.READINESS, VitalKind.ENERGY -> emptyList()
     }.mapNotNull { if (it.size == 2) Sample(it[0], it[1]) else null }
@@ -76,6 +76,9 @@ data class TimeWindow(val end: Double, val width: Double) {
 data class Scale(val bottom: Double, val top: Double, val step: Double) {
     /** Round values from bottom to top. */
     val lines: List<Double> get() = (0..((top - bottom) / step + 0.5).toInt()).map { bottom + it * step }
+
+    /** 35, 36 and 37 need no ".0"; 35.5 and 36.0 do. */
+    val decimals: Int get() = if (step < 1 - 1e-9) 1 else 0
 
     /** Room for [other] as well. */
     fun with(other: Scale): Scale =

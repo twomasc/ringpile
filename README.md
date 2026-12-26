@@ -69,6 +69,7 @@ What that means for you:
   this app's own judgement, not a measurement.
 - **Steps and spells on the move.** An estimate of your steps, and every stretch of ten minutes or more at a brisk walk or
   harder. The ring does not say how many steps you took or what you were doing, so the app does not claim to know.
+- **Celsius or Fahrenheit**, following the phone's own setting.
 - **Sleep stages your way**: lines with awake at the top, or bars that grow with the depth. Choose in Settings, and every night is drawn so.
 - **Light or dark**, whatever the phone is set to, with outlines and text checked against the WCAG contrast limits, and made to be read with large text.
 - **It behaves like an Android app.** Back closes what is open before it leaves a page, pages stand as you left them, pulling

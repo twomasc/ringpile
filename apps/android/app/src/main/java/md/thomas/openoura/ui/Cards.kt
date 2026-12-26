@@ -1,5 +1,6 @@
 package md.thomas.openoura.ui
 
+import md.thomas.openoura.data.Degrees
 import md.thomas.openoura.data.How
 import md.thomas.openoura.data.MoveBook
 import md.thomas.openoura.data.SleepBook
@@ -207,7 +208,7 @@ fun IllnessCard(illness: IllnessResult, modifier: Modifier = Modifier) {
                         color = colors.ink2,
                     )
                     Text(
-                        "%.1f".format(b.value) + (b.reason?.let { " · ${it.lowercase()}" } ?: ""),
+                        biomarkerFigure(b.type, b.value) + (b.reason?.let { " · ${it.lowercase()}" } ?: ""),
                         fontFamily = Obs.mono,
                         fontSize = 11.sp,
                         color = if (b.indicatesSymptoms) colors.bad else colors.ink2,
@@ -270,6 +271,9 @@ internal fun illnessCopy(illness: IllnessResult): String = when (illness.status)
     "MISSING_LAST_NIGHT_SLEEP" -> "No sleep recorded last night, so there is nothing to compare."
     else -> "Not enough recent nights to establish your normal range yet."
 }
+
+internal fun biomarkerFigure(type: String, value: Double): String =
+    if (type == "TemperatureDeviation") "${fmt(Degrees.now.change(value), 1)} ${Degrees.now.unit}" else fmt(value, 1)
 
 internal fun biomarkerName(type: String): String = when (type) {
     "AverageBreath" -> "respiratory rate"

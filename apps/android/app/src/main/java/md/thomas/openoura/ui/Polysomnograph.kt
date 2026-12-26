@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import md.thomas.openoura.data.Degrees
 import md.thomas.openoura.data.NightRow
 import md.thomas.openoura.data.Sleep
 import kotlin.math.max
@@ -227,7 +228,7 @@ private fun buildLanes(night: NightRow, chart: Color): List<Lane> {
     sig("Heart rate", "bpm", s?.hr)
     sig("HRV", "ms", s?.hrv)
     sig("Blood O₂", "%", s?.spo2)
-    sig("Skin temp", "°C", s?.temp, dp = 1, span = s?.tempSpan)
+    sig("Skin temp", Degrees.now.unit, s?.temp?.map(Degrees.now::of), dp = 1, span = s?.tempSpan)
     sig("Motion", "s", s?.motion)
     return out
 }

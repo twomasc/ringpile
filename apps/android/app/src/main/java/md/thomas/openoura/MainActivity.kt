@@ -1,5 +1,6 @@
 package md.thomas.openoura
 
+import md.thomas.openoura.data.Degrees
 import md.thomas.openoura.ui.Route
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +44,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        Degrees.load()
         Look.load(this)
         StageLook.load(this)
         if (savedInstanceState == null) ask(intent)

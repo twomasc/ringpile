@@ -447,7 +447,7 @@ enum class VitalKind {
         get() = when (this) {
             HRV -> "ms"
             HEART_RATE -> "bpm"
-            TEMP -> "°C"
+            TEMP -> Degrees.now.unit
             OXYGEN -> "%"
             READINESS, ENERGY -> ""
         }
@@ -464,13 +464,16 @@ enum class VitalKind {
 
     val decimals: Int get() = if (this == TEMP) 1 else 0
 
+    /** Whether [value] can be at all: nothing scores 105, and blood holds no 101% oxygen. */
+    fun canBe(value: Double): Boolean = value <= 100 + 1e-6 || !(isScore || this == OXYGEN)
+
     /** As wide as a number beside a chart gets. The same for every stretch, so the chart does not shift while it is dragged. */
-    val widest: String get() = if (decimals > 0) "00.0" else "100"
+    val widest: String get() = if (this == TEMP) Degrees.now.widest else "100"
 
     fun series(s: Summary): List<DatedVital> = when (this) {
         HRV -> s.nightlySeries { it.hrvMs }
         HEART_RATE -> s.nightlySeries { it.rhr }
-        TEMP -> s.nightlySeries { it.skinTemp }
+        TEMP -> s.nightlySeries { it.skinTemp?.let(Degrees.now::of) }
         OXYGEN -> s.nightlySeries { it.spo2Mean }
         READINESS -> s.readiness.toSortedMap().map { (day, r) -> DatedVital(day, r.score) }
         ENERGY -> s.energy.filterValues { it.whole }.toSortedMap().map { (day, e) -> DatedVital(day, e.now) }

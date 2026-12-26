@@ -36,4 +36,15 @@ class PageTextTest {
             assertNotNull(missingIn("45", "178", "75", bad))
         }
     }
+
+    @Test
+    fun `a night's stages are drawn from one end to the other without a gap`() {
+        val runs = stageRuns(listOf(4, 2, 2, 1, 1, 1, 3, 4))
+        assertEquals(listOf(4, 2, 1, 3, 4), runs.map { it.stage })
+        assertEquals(0f, runs.first().from)
+        assertEquals(1f, runs.last().to)
+        assertTrue(runs.zipWithNext().all { (a, b) -> a.to == b.from })
+        assertEquals(emptyList<StageRun>(), stageRuns(emptyList()))
+        assertEquals(listOf(3, 2, 1, 0), listOf(1, 2, 3, 4).map(::depth))
+    }
 }

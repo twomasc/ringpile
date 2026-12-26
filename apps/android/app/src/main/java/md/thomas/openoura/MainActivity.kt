@@ -17,6 +17,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import md.thomas.openoura.ble.RingSync
 import md.thomas.openoura.ui.AppNav
 import md.thomas.openoura.ui.Look
+import md.thomas.openoura.ui.StageLook
 import md.thomas.openoura.ui.OpenOuraTheme
 import md.thomas.openoura.ui.SummaryViewModel
 
@@ -43,6 +44,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Look.load(this)
+        StageLook.load(this)
         if (savedInstanceState == null) ask(intent)
         setContent {
             val dark = Look.now.dark(isSystemInDarkTheme())

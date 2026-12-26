@@ -43,7 +43,7 @@ android {
         minSdk = 28
         targetSdk = 36
         versionCode = commits()
-        versionName = "0.5.6"
+        versionName = "0.5.7"
         ndk {
             // 64-bit only, matching the iOS arm64-only slice policy.
             abiFilters += listOf("arm64-v8a", "x86_64")

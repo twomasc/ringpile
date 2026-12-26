@@ -45,13 +45,12 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 // The polysomnograph: hypnogram + aligned signal lanes + a scrubber. Port of the
-// `Polysomnograph` / `HypnoCanvas` / `SignalCanvas` views in apps/ios/OuraApp/Reports.swift.
+// `Polysomnograph` / `StageChart` / `SignalCanvas` views in apps/ios/OuraApp/Reports.swift.
 //
 // One deliberate divergence, already noted in docs/clients.md: the web has a hover
 // crosshair, while touch clients use a drag scrubber. Same idea, adapted to the input.
 
 private val HYP_H = 104.dp
-private val STAGE_LINE = 7.dp
 private val LANE_H = 44.dp
 
 private class SignalLane(val v: List<Double>, val color: Color, val dp: Int, val span: List<Double>)
@@ -130,7 +129,7 @@ private fun LaneRow(lane: Lane, cursorF: Float?, hours: List<Float>) {
                 for (h in hours) drawLine(colors.rule.copy(alpha = 0.5f), Offset(size.width * h, 0f), Offset(size.width * h, size.height), 0.5.dp.toPx())
             }
             when {
-                lane.stages != null -> HypnoCanvas(lane.stages, colors)
+                lane.stages != null -> StageChart(lane.stages, HYP_H)
                 lane.signal != null -> SignalCanvas(lane.signal, colors.rule)
             }
         }
@@ -166,44 +165,6 @@ internal fun hourLabels(win: NightWindow, width: Float, left: Float, right: Floa
         if (some.zipWithNext().all { (a, b) -> b.first - a.first >= (wide(a.second) + wide(b.second)) / 2 }) return some
     }
     return emptyList()
-}
-
-/** Stepped clinical hypnogram: y = stage level (Awake top → Deep bottom), coloured runs. */
-@Composable
-private fun HypnoCanvas(stages: List<Int>, colors: ObsColors) {
-    Canvas(Modifier.fillMaxSize()) {
-        val n = stages.size
-        if (n <= 1) return@Canvas
-        val thick = STAGE_LINE.toPx()
-        val padT = thick / 2
-        val plotH = size.height - thick
-        fun lvl(c: Int) = when (c) { 1 -> 3f; 2 -> 2f; 3 -> 1f; else -> 0f }
-        fun yOf(l: Float) = padT + l / 3f * plotH
-        fun xOf(i: Int) = size.width * i / (n - 1).toFloat()
-
-        for (l in 0..3) {
-            val y = yOf(l.toFloat())
-            drawLine(colors.rule.copy(alpha = 0.25f), Offset(0f, y), Offset(size.width, y), strokeWidth = 0.5.dp.toPx())
-        }
-
-        var i = 0
-        var prev: Float? = null
-        while (i < n) {
-            val code = stages[i]
-            var j = i
-            while (j < n && stages[j] == code) j++
-            val x1 = xOf(i)
-            val x2 = xOf(min(j, n - 1))
-            val y = yOf(lvl(code))
-            prev?.let { p ->
-                drawLine(colors.rule.copy(alpha = 0.6f), Offset(x1, p), Offset(x1, y), strokeWidth = 0.8.dp.toPx())
-            }
-            // A short awakening is narrower than it is thick, and still has to be seen.
-            drawLine(colors.stage(code), Offset(x1, y), Offset(max(x2, x1 + 1.5.dp.toPx()), y), strokeWidth = thick)
-            prev = y
-            i = j
-        }
-    }
 }
 
 /** Auto-scaled polyline + faint fill + dashed mean for one signal lane. */

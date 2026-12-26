@@ -98,7 +98,7 @@ fun AllDaysScreen(s: Summary, onOpenDay: (String) -> Unit) {
                             color = colors.ink2,
                         )
                     }
-                    night?.stages?.takeIf { it.size > 1 }?.let { Hypnogram(it, height = 26.dp) }
+                    night?.stages?.takeIf { it.size > 1 }?.let { StageChart(it, height = 28.dp) }
                     for (o in s.otherSleepOn(day)) Text(
                         "also ${o.start} → ${o.end}", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted,
                     )

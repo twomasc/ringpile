@@ -148,33 +148,6 @@ fun Sparkline(
 }
 
 /**
- * Sleep-stage hypnogram: one ink hue per stage, height encoding depth (deep full → wake
- * short) so the night reads without a rainbow.
- */
-@Composable
-fun Hypnogram(stages: List<Int>, height: Dp = 40.dp, modifier: Modifier = Modifier) {
-    val colors = Obs.colors
-    Canvas(modifier.fillMaxWidth().height(height)) {
-        if (stages.isEmpty()) return@Canvas
-        val w = size.width / stages.size
-        stages.forEachIndexed { i, s ->
-            val frac = when (s) {
-                1 -> 1.0f
-                2 -> 0.72f
-                3 -> 0.48f
-                else -> 0.28f
-            }
-            val h = size.height * frac
-            drawRect(
-                color = colors.stage(s),
-                topLeft = Offset(i * w, size.height - h),
-                size = Size(w + 0.4f, h),
-            )
-        }
-    }
-}
-
-/**
  * Continuous movement ridge from the 96 × 15-min MET-above-rest buckets — the web
  * actogram's ridge, model-free (computed from raw MET). One day's profile.
  */

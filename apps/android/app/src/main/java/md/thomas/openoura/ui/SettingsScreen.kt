@@ -52,6 +52,10 @@ import md.thomas.openoura.ble.RingSync
 import md.thomas.openoura.notify.Reminder
 import md.thomas.openoura.notify.Reminders
 
+/** A made-up night, to see the choice on: how long, and in which stage. */
+private val EXAMPLE_NIGHT = listOf(2 to 4, 2 to 2, 9 to 1, 4 to 2, 4 to 3, 1 to 4, 9 to 2, 6 to 1, 4 to 2, 6 to 3, 8 to 2, 1 to 4, 9 to 3, 1 to 4)
+    .flatMap { (long, stage) -> List(long) { stage } }
+
 /** What can be set, with how it stands now on every line; the long parts fold out. */
 @Composable
 fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfile: () -> Unit, onOpenRing: () -> Unit, onRestored: () -> Unit, onOpenHow: () -> Unit) {
@@ -69,6 +73,11 @@ fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfi
 
             Rule("look")
             Segmented(Look.entries.map { it.label }, Look.now.ordinal, onSelect = { Look.choose(context, Look.entries[it]) })
+
+            Rule("sleep stages")
+            Segmented(StageLook.entries.map { it.label }, StageLook.now.ordinal, onSelect = { StageLook.choose(context, StageLook.entries[it]) })
+            StageChart(EXAMPLE_NIGHT, height = 56.dp)
+            Said(StageLook.now.about)
 
             Rule("breathing")
             val book = ring.breathBook

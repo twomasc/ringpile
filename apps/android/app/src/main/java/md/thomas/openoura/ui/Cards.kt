@@ -77,7 +77,7 @@ fun TodayCard(
             )
             val stages = night?.stages
             if (stages != null && stages.size > 1) {
-                Hypnogram(stages, height = 34.dp)
+                StageChart(stages, height = 40.dp)
                 val score = night.sleepScore?.score?.let { "sleep score ${it.roundToInt()}" }
                 val estimate = if (night.estimated) "stages are an estimate" else null
                 listOfNotNull(score, estimate).takeIf { it.isNotEmpty() }?.let {

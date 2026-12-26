@@ -285,10 +285,9 @@ private fun TrendChart(
     val pad = ((high - low) * 0.1).coerceAtLeast(if (kind.decimals > 0) 0.1 else 1.0)
     val bottom = low - pad
     val top = high + pad
-    val gutter = 34f // dp kept free on the left for the numbers
+    val left = numberRoom(measurer, label, kind.widest)
 
     fun nearest(x: Float, width: Float, density: Float): Night {
-        val left = gutter * density
         val at = ((x - left) / (width - left - 8 * density)).coerceIn(0f, 1f) * days
         return nights.minBy { abs(ChronoUnit.DAYS.between(from, it.day) - at) }
     }
@@ -299,13 +298,12 @@ private fun TrendChart(
                 contentDescription = "${kind.heading}, ${nights.size} ${kind.noun}s from ${nights.first().day} to $to, " +
                     "from ${fmt(nights.minOf { it.value }, kind.decimals)} to ${fmt(nights.maxOf { it.value }, kind.decimals)} ${kind.unit}"
             }
-            .pointerInput(nights) { detectTapGestures { onPick(nearest(it.x, size.width.toFloat(), density)) } }
-            .pointerInput(nights) {
+            .pointerInput(nights, left) { detectTapGestures { onPick(nearest(it.x, size.width.toFloat(), density)) } }
+            .pointerInput(nights, left) {
                 // Sideways only: up and down still scrolls the page.
                 detectHorizontalDragGestures { change, _ -> onPick(nearest(change.position.x, size.width.toFloat(), density)) }
             }
     ) {
-        val left = gutter * density
         val right = size.width - 8.dp.toPx()
         val floor = size.height - 22.dp.toPx()
         val ceiling = 8.dp.toPx()

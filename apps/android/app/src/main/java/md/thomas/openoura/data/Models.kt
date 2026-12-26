@@ -447,7 +447,7 @@ enum class VitalKind {
         get() = when (this) {
             HRV -> "ms"
             HEART_RATE -> "bpm"
-            TEMP -> "°c"
+            TEMP -> "°C"
             OXYGEN -> "%"
             READINESS, ENERGY -> ""
         }
@@ -463,6 +463,9 @@ enum class VitalKind {
         }
 
     val decimals: Int get() = if (this == TEMP) 1 else 0
+
+    /** As wide as a number beside a chart gets. The same for every stretch, so the chart does not shift while it is dragged. */
+    val widest: String get() = if (decimals > 0) "00.0" else "100"
 
     fun series(s: Summary): List<DatedVital> = when (this) {
         HRV -> s.nightlySeries { it.hrvMs }

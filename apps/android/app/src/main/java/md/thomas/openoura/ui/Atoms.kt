@@ -1,5 +1,8 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.platform.LocalDensity
 import md.thomas.openoura.data.minuteOf
 import md.thomas.openoura.data.clock
 import androidx.compose.ui.semantics.Role
@@ -155,6 +158,11 @@ fun fmt(value: Double?, decimals: Int = 0, placeholder: String = "-"): String {
     if (value == null || !value.isFinite()) return placeholder
     return if (decimals > 0) "%.${decimals}f".format(value) else "${Math.round(value)}"
 }
+
+/** Pixels to keep free left of a chart for its numbers. Measured, because they grow with the phone's text size. */
+@Composable
+internal fun numberRoom(measurer: TextMeasurer, style: TextStyle, widest: String): Float =
+    measurer.measure(widest, style).size.width + with(LocalDensity.current) { 8.dp.toPx() }
 
 /** `7h 54m` from decimal hours. */
 fun fmtHours(hours: Double?): String {

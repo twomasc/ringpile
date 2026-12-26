@@ -214,7 +214,7 @@ private fun TimeChart(
     // The gestures outlive a recomposition, so they read these and not what they started with.
     val live by rememberUpdatedState(window)
     val near by rememberUpdatedState(inside)
-    val gutter = 34f
+    val left = numberRoom(measurer, label, kind.widest)
 
     Canvas(
         Modifier.fillMaxWidth().height(230.dp).clipToBounds()
@@ -222,28 +222,26 @@ private fun TimeChart(
                 contentDescription = "${kind.heading}, measurements from " +
                     "${clock(window.start, offset, YMD_HM)} to ${clock(window.end, offset, YMD_HM)}"
             }
-            .pointerInput(kind) {
+            .pointerInput(kind, left) {
                 detectTapGestures {
-                    val left = gutter * density
                     val at = live.start + (it.x - left) / (size.width - left) * live.width
                     onPick(near.minByOrNull { s -> abs(s.at - at) })
                 }
             }
-            .pointerInput(kind) {
+            .pointerInput(kind, left) {
                 detectHorizontalDragGestures { change, by ->
                     change.consume()
-                    val seconds = -by / (size.width - gutter * density) * live.width
+                    val seconds = -by / (size.width - left) * live.width
                     onMove { w, now -> w.panned(seconds, now) }
                 }
             }
-            .pointerInput(kind) {
+            .pointerInput(kind, left) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     do {
                         val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                         if (event.changes.count { it.pressed } >= 2) {
                             val zoom = event.calculateZoom()
-                            val left = gutter * density
                             val part = ((event.calculateCentroid().x - left) / (size.width - left)).coerceIn(0f, 1f)
                             if (zoom != 1f) onMove { w, now -> w.zoomed(zoom.toDouble(), w.start + part * w.width, now) }
                             event.changes.forEach { it.consume() }
@@ -252,7 +250,6 @@ private fun TimeChart(
                 }
             }
     ) {
-        val left = gutter * density
         val floor = size.height - 22.dp.toPx()
         val ceiling = 8.dp.toPx()
         fun x(at: Double) = left + (size.width - left) * ((at - window.start) / window.width).toFloat()

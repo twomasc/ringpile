@@ -157,8 +157,8 @@ private fun EnergyDayChart(chart: EnergyChart, height: Dp, picked: EnergyChart.P
     val colors = Obs.colors
     val measurer = rememberTextMeasurer()
     val label = TextStyle(fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
-    val gutter = 28f
-    fun hourAt(x: Float, width: Int, density: Float) = ((x - gutter * density) / (width - gutter * density)).coerceIn(0f, 1f) * chart.hours
+    val left = numberRoom(measurer, label, "100")
+    fun hourAt(x: Float, width: Int) = ((x - left) / (width - left)).coerceIn(0f, 1f) * chart.hours
     val tone = mapOf('m' to colors.good, 'h' to colors.bad, 'c' to colors.deep, 'o' to colors.edge)
     val last = chart.awake.lastOrNull()?.last()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -169,13 +169,12 @@ private fun EnergyDayChart(chart: EnergyChart, height: Dp, picked: EnergyChart.P
                 }
                 .then(
                     if (onPick == null) Modifier else Modifier
-                        .pointerInput(chart) { detectTapGestures { onPick(hourAt(it.x, size.width, density)) } }
-                        .pointerInput(chart) { detectHorizontalDragGestures { change, _ -> onPick(hourAt(change.position.x, size.width, density)) } }
+                        .pointerInput(chart, left) { detectTapGestures { onPick(hourAt(it.x, size.width)) } }
+                        .pointerInput(chart, left) { detectHorizontalDragGestures { change, _ -> onPick(hourAt(change.position.x, size.width)) } }
                 )
         ) {
-            val left = gutter * density
             val strip = 5.dp.toPx()
-            val floor = size.height - 20.dp.toPx() - strip
+            val floor = size.height - maxOf(20.dp.toPx(), measurer.measure("00", label).size.height * 1.5f) - strip
             val ceiling = 6.dp.toPx()
             fun x(hour: Double) = left + (size.width - left) * (hour / chart.hours).toFloat()
             fun y(level: Double) = floor - (floor - ceiling) * (level / 100).toFloat()

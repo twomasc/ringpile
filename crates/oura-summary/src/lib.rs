@@ -13,6 +13,7 @@
 //! `docs/clients.md`.
 
 pub mod hourly_hr;
+pub mod ring_name;
 pub mod corrections;
 pub mod energy;
 pub mod readiness;
@@ -3283,6 +3284,9 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
     }
 
     let dev = store.device_info().ok().flatten();
+    let ring = dev.as_ref().and_then(|d| {
+        ring_name::ring_name(&d.1, store.product_code(&d.0).ok().flatten().as_deref())
+    });
     let last_sync = dev.as_ref().map(|d| d.6).filter(|&t| t > 0);
     let synced_unix = last_sync.map(|t| t as f64);
 
@@ -3293,6 +3297,9 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
     let device = json!({
         "serial": dev.as_ref().map(|d| d.0.clone()),
         "hardware_id": dev.as_ref().map(|d| d.1.clone()).filter(|s| !s.is_empty()),
+        "model": ring.as_ref().map(|r| r.model.clone()),
+        "color": ring.as_ref().and_then(|r| r.color),
+        "size": ring.as_ref().and_then(|r| r.size),
         "firmware": dev.as_ref().map(|d| d.2.clone()).filter(|s| !s.is_empty()),
         "api_version": dev.as_ref().map(|d| d.3.clone()).filter(|s| !s.is_empty()),
         "mac": dev.as_ref().map(|d| d.4.clone()).filter(|s| !s.is_empty()),

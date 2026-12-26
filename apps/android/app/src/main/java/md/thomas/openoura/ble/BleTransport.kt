@@ -330,8 +330,9 @@ class BleTransport(
         bondedRings().filter { it.address != mine }.map { it.safeName() }
 
     /** A ring in the air that is not the one we are after. */
-    private fun passBy(device: BluetoothDevice): Boolean =
-        device.address != mine && (device.address in others || (fresh && device.bondState == BluetoothDevice.BOND_BONDED))
+    private fun passBy(device: BluetoothDevice): Boolean = OwnRing.passBy(
+        device.address, bonded = device.bondState == BluetoothDevice.BOND_BONDED, pairedAddresses(), mine, others, fresh,
+    )
 
     /** The connected ring, once [connect] has returned. */
     val device: BluetoothDevice? get() = synchronized(lock) { gatt?.device }

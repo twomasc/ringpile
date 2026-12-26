@@ -244,6 +244,10 @@ data class SleepDebtSummary(
 @Serializable
 data class Device(
     val serial: String? = null,
+    /** What the ring says it is: "Oura Ring 4". Its colour and size with it, when it tells. */
+    val model: String? = null,
+    val color: String? = null,
+    val size: Int? = null,
     val firmware: String? = null,
     @SerialName("battery_pct") val batteryPct: Int? = null,
     @SerialName("days_of_data") val daysOfData: Double? = null,

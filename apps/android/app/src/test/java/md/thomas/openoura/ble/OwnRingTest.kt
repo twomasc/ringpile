@@ -34,6 +34,21 @@ class OwnRingTest {
     }
 
     @Test
+    fun `a ring in the air is left alone when it is somebody else's`() {
+        fun passes(ring: String, bonded: Boolean, mine: String?, others: Set<String> = emptySet(), fresh: Boolean = false) =
+            OwnRing.passBy(ring, bonded, listOf(four, three), mine, others, fresh)
+        // ours is asleep, and the other one, paired by another app since we last looked, answers
+        assertTrue(passes(three, bonded = true, mine = four))
+        assertFalse(passes(four, bonded = true, mine = four))
+        assertTrue(passes(three, bonded = false, mine = four, others = setOf(three)))
+        // nothing learnt yet: any of them may be ours
+        assertFalse(passes(three, bonded = true, mine = null))
+        // looking for a new one: not among those the phone knows
+        assertTrue(passes(three, bonded = true, mine = null, fresh = true))
+        assertFalse(passes("7F:new", bonded = false, mine = four, fresh = true))
+    }
+
+    @Test
     fun `the new ring is the one that was not there before`() {
         assertEquals(three, OwnRing.added(listOf(four), listOf(four, three), "7F:random"))
         assertEquals(three, OwnRing.added(listOf(four, three), listOf(four, three), three))

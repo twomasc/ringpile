@@ -32,8 +32,8 @@ says what is wrong with it. They have not read every line.
 
 What that means for you:
 
-- **It is young and little tested.** One person, one Ring 4, one phone. Before that ring it had only met a
-  pretend one ([fake-ring](apps/android/fake-ring/README.md)).
+- **It is young and little tested.** One person, one Ring 4, one phone. A Ring 3 has been paired, synced and
+  asked for its pulse, and not yet worn for a night. The rest is tested on a pretend ring ([fake-ring](apps/android/fake-ring/README.md)).
 - **Pairing takes a factory reset of the ring.** That erases what is still only on the ring, and the
   official app stops working with it until you reset it again.
 - **It is not a medical device.** Sleep stages are an estimate from pulse, HRV and movement. Do not
@@ -70,6 +70,7 @@ What that means for you:
 - **Steps and spells on the move.** An estimate of your steps, and every stretch of ten minutes or more at a brisk walk or
   harder. The ring does not say how many steps you took or what you were doing, so the app does not claim to know.
 - **More than one ring on a phone.** The app knows its own and leaves the others alone.
+- **Which ring you have**: model, colour and size, as the ring itself tells it.
 - **Celsius or Fahrenheit**, following the phone's own setting.
 - **Sleep stages your way**: lines with awake at the top, or bars that grow with the depth. Choose in Settings, and every night is drawn so.
 - **Light or dark**, whatever the phone is set to, with outlines and text checked against the WCAG contrast limits, and made to be read with large text.

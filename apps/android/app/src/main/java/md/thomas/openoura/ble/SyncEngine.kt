@@ -274,7 +274,10 @@ class SyncEngine(private val context: Context) {
             // The drain checkpoints its cursor after every batch, so each retry RESUMES
             // where the link dropped rather than starting over — reconnect-and-retry is
             // safe and cheap. Retries cover both connect failures and mid-sync drops.
-            for (attempt in 1..maxAttempts) {
+            var attempt = 0
+            var wrongRings = 0
+            while (attempt < maxAttempts) {
+                attempt++
                 if (attempt > 1) {
                     val wait = backoff(attempt)
                     log("sync", "attempt $attempt/$maxAttempts, resuming from the checkpointed cursor in ${wait / 1000} s")
@@ -328,6 +331,9 @@ class SyncEngine(private val context: Context) {
                 }
 
                 linked = true
+                // Asked now: after a refusal the link may already be gone, and the name with it.
+                val answeredBy = t.device?.address
+                val answeredName = runCatching { t.device?.name }.getOrNull()
                 onStatus("syncing…")
                 log("sync", "starting FFI sync(), authenticate, app stream, then event drain")
                 try {
@@ -361,18 +367,19 @@ class SyncEngine(private val context: Context) {
                     // summary, cursor) into this message — log it verbatim.
                     val message = said(e)
                     log("sync", "attempt $attempt FAILED: $message")
-                    val refusedBy = t.device?.address
                     val paired = t.pairedAddresses()
                     pump?.cancelAndJoin()
                     pump = null
                     t.disconnect() // release the (possibly half-dead) link before retrying
-                    if (isAuthenticationFailure(message) && refusedBy != null &&
-                        OwnRing.wasAGuess(refusedBy, paired, OwnRing.mine(context), OwnRing.others(context))
+                    if (isAuthenticationFailure(message) && answeredBy != null &&
+                        OwnRing.wasAGuess(answeredBy, paired, OwnRing.mine(context), OwnRing.others(context))
                     ) {
-                        log("sync", "$refusedBy is another ring, trying the next one")
-                        OwnRing.notThis(context, refusedBy)
+                        log("sync", "$answeredBy is another ring, trying the next one")
+                        OwnRing.notThis(context, answeredBy)
                         trouble = Trouble.INTERRUPTED
                         onStatus("that was another ring. Trying the next one…")
+                        // Finding the right door is not a failed try, but there is an end to it.
+                        if (++wrongRings < 5) attempt--
                         continue
                     }
                     if (isAuthenticationFailure(message)) {
@@ -381,13 +388,16 @@ class SyncEngine(private val context: Context) {
                         // here means something else holds it — in practice the official Oura
                         // app. Saying "bad key" in that case sends people off to re-extract a
                         // key that was already correct.
+                        // Which ring, since there may be two in the house.
+                        val refuser = answeredName ?: "the ring"
                         val knownKey = keyHasWorkedBefore(key)
                         trouble = if (knownKey) Trouble.OTHER_APP else Trouble.WRONG_KEY
                         onStatus(
                             if (knownKey) {
-                                "the ring rejected authentication, but this key has worked before " +
-                                    "- another app is holding the ring's session. Force-stop the " +
-                                    "official Oura app and try again"
+                                "$refuser would not take the key, though the key has worked before. " +
+                                    "Another app is probably using the ring: force-stop the official " +
+                                    "Oura app and try again" +
+                                    if (answeredBy == OwnRing.mine(context)) "" else ". Or it is another ring than this app's"
                             } else {
                                 "auth failed. This key was rejected by the ring; paste the key " +
                                     "exported from the phone that onboarded this exact ring"

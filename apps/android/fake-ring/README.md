@@ -12,6 +12,6 @@ ring fresh from a factory reset. Stop it to take the ring out of range. A line i
 something: `lose-answer` drops the link right after taking the next key, `battery 15` sets the battery.
 
 Two rings at once: run a second copy from a folder of its own, with another name and address:
-`NAME="Oura Ring Gen3" ADDRESS=C9:BC:A2:5D:AC:33 SERIAL=FAKERING0003 python ring.py`.
+`NAME="Oura Ring Gen3" ADDRESS=C9:BC:A2:5D:AC:33 SERIAL=FAKERING0003 HARDWARE=BLB_03 PRODUCT=[6,0,0,0,9,0,0,0,3] python ring.py`.
 
 What it cannot tell is how a real ring behaves: its radio, its firmware, how often a worn one advertises.

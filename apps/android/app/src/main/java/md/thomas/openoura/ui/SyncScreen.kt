@@ -288,7 +288,7 @@ private fun CameIn(ring: RingSync, s: Summary?) {
             ObsStat("slept", night.metrics?.let { fmtMinutes(it.asleepMin) } ?: fmtHours(night.inBedH))
             ObsStat("nights on this phone", grouped(nights.toLong()))
         }
-        if (report != null) ObsStat("new in the last sync", if (report.inserted == 0L) "nothing" else grouped(report.inserted) + if (report.inserted == 1L) " reading" else " readings")
+        if (report != null) ObsStat("new readings", if (report.inserted == 0L) "none" else grouped(report.inserted))
     }
 }
 
@@ -336,10 +336,15 @@ private fun HowToPair(ring: RingSync, onPair: () -> Unit) {
 @Composable
 private fun Facts(ring: RingSync, s: Summary?) {
     val device = s?.device
+    val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (ring.status.isNotEmpty()) {
             Text(ring.status, fontFamily = Obs.mono, fontSize = 12.sp, color = Obs.colors.ink2)
         }
+        // The ring's own answer comes with a sync. Until then, the name it goes by in Bluetooth.
+        (device?.model ?: remember(ring.busy) { OwnRing.name(context) })?.let { ObsStat("ring", it) }
+        device?.color?.let { ObsStat("colour", it) }
+        device?.size?.let { ObsStat("size", "$it") }
         (ring.lastSummary?.serial ?: device?.serial)?.let { ObsStat("serial", it) }
         device?.firmware?.let { ObsStat("firmware", it) }
         ring.lastSuccessfulSyncAtMs?.let { ObsStat("last sync", fmtMoment(it / 1000)) }

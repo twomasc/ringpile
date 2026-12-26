@@ -898,6 +898,7 @@ impl RingSession {
             .unwrap()
             .upsert_device(&serial, None, info.as_ref())
             .map_err(|e| storage_failure("upsert_device", e, 0))?;
+        ask_what_it_is(&client, &store, &serial, info.as_ref()).await;
         let cursor = store
             .lock()
             .unwrap()
@@ -987,6 +988,29 @@ impl RingSession {
             inserted: inserted.into_inner(),
             next_cursor: outcome.next_cursor,
         })
+    }
+}
+
+/// Ask the ring for its model, colour and size, until it has said so once. It never changes, and
+/// it is only for show: a ring that does not answer costs one short wait and nothing else.
+async fn ask_what_it_is(
+    client: &OuraClient<FfiTransport>,
+    store: &Mutex<Store>,
+    serial: &str,
+    info: Option<&oura_protocol::device::DeviceInfo>,
+) {
+    let known = {
+        let store = store.lock().unwrap();
+        let hardware = store.device_info().ok().flatten().is_some_and(|d| d.0 == serial && !d.1.is_empty());
+        hardware && store.product_code(serial).ok().flatten().is_some()
+    };
+    if known {
+        return;
+    }
+    let Ok(hardware) = client.hardware_id().await else { return };
+    let _ = store.lock().unwrap().upsert_device(serial, Some(&hardware), info);
+    if let Ok(code) = client.product_code().await {
+        let _ = store.lock().unwrap().set_product_code(serial, &code);
     }
 }
 

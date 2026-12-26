@@ -1,5 +1,7 @@
 package md.thomas.openoura.ble
 
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import md.thomas.openoura.store.Prefs
 
@@ -19,11 +21,25 @@ object OwnRing {
     fun wasAGuess(refusedBy: String, paired: List<String>, mine: String?, others: Set<String>): Boolean =
         !(mine == refusedBy && mine in paired) && pick(paired, mine, others + refusedBy) != null
 
+    /**
+     * Whether to leave a ring in the air alone. Ours is asleep far more often than a ring on its
+     * charger, so the one that answers first is easily the other one. While ours is paired with the
+     * phone, no other paired ring is worth trying, and neither is any of them while looking for a new one.
+     */
+    fun passBy(ring: String, bonded: Boolean, paired: List<String>, mine: String?, others: Set<String>, fresh: Boolean): Boolean =
+        ring != mine && (ring in others || (bonded && (fresh || mine in paired)))
+
     /** The one ring [bond] added to the list, by the name Android keeps it under. */
     fun added(before: List<String>, after: List<String>, connected: String?): String? =
         (after - before.toSet()).singleOrNull() ?: connected
 
     fun mine(context: Context): String? = Prefs.of(context).getString(Prefs.BONDED_RING, null)
+
+    /** What our ring calls itself in Bluetooth: "Oura Ring 4". */
+    @SuppressLint("MissingPermission")
+    fun name(context: Context): String? = mine(context)?.let { ring ->
+        runCatching { context.getSystemService(BluetoothManager::class.java)?.adapter?.getRemoteDevice(ring)?.name }.getOrNull()
+    }?.takeIf { it.startsWith("Oura Ring") } // fresh from a reset it goes by its serial number
 
     fun others(context: Context): Set<String> = Prefs.of(context).getStringSet(OTHERS, null).orEmpty().toSet()
 

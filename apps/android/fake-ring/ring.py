@@ -13,6 +13,7 @@ from bumble.core import UUID
 from bumble.hci import Address, HCI_AUTHENTICATION_FAILURE_ERROR
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 NAME = os.environ.get("NAME", "Oura Ring 4"); ADDRESS = os.environ.get("ADDRESS", "C9:BC:A2:5D:AC:56"); SERIAL = os.environ.get("SERIAL", "FAKERING0004")  # 12 characters
+HARDWARE = os.environ.get("HARDWARE", "ORE_06"); PRODUCT = json.loads(os.environ.get("PRODUCT", "[1,0,0,0,10,0,0,0,4]"))  # design first, size fifth, colour last
 B = "98ED%s-A541-11E4-B6A0-0002A5D5C51B"
 T0 = float(open("t0").read()) if os.path.exists("t0") else time.time() - 40 * 3600
 open("t0","w").write(str(T0))
@@ -45,7 +46,8 @@ async def main():
             say("<-", d[:2].hex() + ("…key" if secret else d[2:].hex()), "encrypted" if conn.is_encrypted else "PLAIN")
             nonce = bytes([7] * 15)
             if d[:3] == b"\x18\x03\x08": return await send(conn, b"\x19\x0d\0" + SERIAL.encode())
-            if d[:3] == b"\x18\x03\x18": return await send(conn, b"\x19\x07\0" + b"ORE_06")
+            if d[:3] == b"\x18\x03\x18": return await send(conn, b"\x19\x07\0" + HARDWARE.encode())
+            if d[:3] == b"\x18\x03\x28": return None if S.get("mute") else await send(conn, b"\x19\x0a\0" + bytes(PRODUCT))
             if secret:
                 if S["key"]: return await send(conn, b"\x25\x01\x01")
                 S["key"] = d[2:18]; keep(); say("*** holds a key now")

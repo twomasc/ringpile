@@ -86,7 +86,10 @@ fun ObsStat(label: String, value: String, accent: Color = Obs.colors.ink, modifi
     ) {
         Text(label, fontFamily = Obs.mono, fontSize = 13.sp, color = Obs.colors.ink2)
         Spacer(Modifier.width(16.dp))
-        Text(value, fontFamily = Obs.mono, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = accent)
+        Text(
+            value, fontFamily = Obs.mono, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = accent,
+            textAlign = TextAlign.End,
+        )
     }
 }
 

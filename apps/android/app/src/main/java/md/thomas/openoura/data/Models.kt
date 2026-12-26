@@ -366,6 +366,10 @@ data class Summary(
         return nights.filter { wakeYmd(it) == day && it !== main }.sortedBy { it.startUnix ?: 0.0 }
     }
 
+    /** Every sleep that ended on [day], in the order they came. */
+    fun sleepsOn(day: String): List<NightRow> =
+        (listOfNotNull(nightForDay(day)) + otherSleepOn(day)).sortedBy { it.startUnix ?: 0.0 }
+
     fun workoutsOn(day: String): List<WorkoutSession> =
         workouts.filter { it.isWorkout >= 0.5 && it.dayLabel == day }
 

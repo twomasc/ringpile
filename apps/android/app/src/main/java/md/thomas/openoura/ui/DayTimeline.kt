@@ -1,5 +1,7 @@
 package md.thomas.openoura.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -32,6 +34,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -47,6 +50,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import md.thomas.openoura.core.Core
 import md.thomas.openoura.data.Sample
+import md.thomas.openoura.data.Scale
 import md.thomas.openoura.data.Signals
 import md.thomas.openoura.data.TimeWindow
 import md.thomas.openoura.data.Timeline
@@ -80,12 +84,15 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
     // What has been read reaches past the window on both sides, so a drag has something to show.
     var read by remember(kind) { mutableStateOf<TimeWindow?>(null) }
     var picked by remember(kind) { mutableStateOf<Sample?>(null) }
+    // Where the chart last lay still. The figures around it follow this and not every step of a finger.
+    var settled by remember(kind) { mutableStateOf<TimeWindow?>(null) }
+    fun jump(to: TimeWindow) { window = to; settled = to }
 
     LaunchedEffect(kind, refresh) {
         now = System.currentTimeMillis() / 1000.0
         read = null
         val newest = withContext(Dispatchers.IO) { Core.signals(context, now, now) }.newest(kind)
-        if (window == null) window = TimeWindow.opening(24 * TimeWindow.HOUR, newest, now)
+        if (window == null) jump(TimeWindow.opening(LastView.width(context, kind) ?: (24 * TimeWindow.HOUR), newest, now))
     }
     LaunchedEffect(kind, refresh, window) {
         val w = window ?: return@LaunchedEffect
@@ -97,15 +104,28 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
         read = reach
     }
 
+    LaunchedEffect(window) {
+        val w = window ?: return@LaunchedEffect
+        delay(200)
+        settled = w
+        LastView.keepWidth(context, kind, w.width)
+    }
+
     val w = window
     val got = signals
     if (w == null || got == null) return EmptyNote("Reading…")
     got.error?.let { return EmptyNote("Could not read the measurements: $it") }
 
-    val offset = offsetAt(w.middle)
-    val all = remember(got, kind) { got.of(kind) }
-    val shown = remember(all, w) { all.filter { w.shows(it.at) } }
-    val at = picked?.takeIf { w.shows(it.at) } ?: shown.lastOrNull()
+    val still = settled ?: w
+    val offset = offsetAt(still.middle)
+    val all = remember(got, kind) { got.of(kind).sortedBy { it.at } }
+    val shown = remember(all, still) { all.filter { still.shows(it.at) } }
+    val held = remember(kind) { doubleArrayOf(0.0) }
+    val bin = Timeline.bin(w.width, held = held[0]).also { held[0] = it }
+    val points = remember(all, bin) { Timeline.thinned(all, bin) }
+    // A point is read off the line as it is drawn, also after a zoom has drawn it finer.
+    val mark = remember(points, picked) { picked?.let { p -> points.minByOrNull { abs(it.at - p.at) } } }
+    val at = mark?.takeIf { still.shows(it.at) } ?: shown.lastOrNull()
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -125,14 +145,16 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
             onSelect = { i ->
                 val width = WIDTHS[i].first * TimeWindow.HOUR
                 // Zoom in on what was touched; with nothing touched, on the newest there is.
-                window = picked?.takeIf { w.shows(it.at) }?.let { w.zoomed(w.width / width, it.at, now) }
-                    ?: TimeWindow.opening(width, got.newest(kind)?.takeIf { w.shows(it) } ?: shown.lastOrNull()?.at ?: got.newest(kind), now)
+                jump(
+                    picked?.takeIf { w.shows(it.at) }?.let { w.zoomed(w.width / width, it.at, now) }
+                        ?: TimeWindow.opening(width, got.newest(kind)?.takeIf { w.shows(it) } ?: shown.lastOrNull()?.at ?: got.newest(kind), now)
+                )
             },
         )
-        TimeChart(kind, shown, w, offset, picked, onPick = { picked = it }) { moved -> window = moved(window ?: w, now) }
+        TimeChart(kind, points, bin, w, moving = w != still, offset, mark, onPick = { picked = it }) { moved -> window = moved(window ?: w, now) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ActionRow("‹ Earlier", modifier = Modifier.weight(1f)) { picked = null; window = w.panned(-w.width, now) }
-            ActionRow("Later ›", enabled = w.end < now - 1, modifier = Modifier.weight(1f)) { picked = null; window = w.panned(w.width, now) }
+            ActionRow("‹ Earlier", modifier = Modifier.weight(1f)) { picked = null; jump(w.panned(-w.width, now)) }
+            ActionRow("Later ›", enabled = w.end < now - 1, modifier = Modifier.weight(1f)) { picked = null; jump(w.panned(w.width, now)) }
         }
         if (shown.isNotEmpty()) {
             val low = shown.minBy { it.value }
@@ -161,26 +183,38 @@ internal fun DayTimeline(kind: VitalKind, refresh: Any?) {
 @Composable
 private fun TimeChart(
     kind: VitalKind,
-    shown: List<Sample>,
+    points: List<Sample>,
+    bin: Double,
     window: TimeWindow,
+    moving: Boolean,
     offset: Double,
     picked: Sample?,
     onPick: (Sample?) -> Unit,
     onMove: ((TimeWindow, Double) -> TimeWindow) -> Unit,
 ) {
     val colors = Obs.colors
-    val measurer = rememberTextMeasurer()
+    val measurer = rememberTextMeasurer(cacheSize = 32)
     val label = TextStyle(fontFamily = Obs.mono, fontSize = 10.sp, color = colors.ink2)
-    val points = remember(shown, window) { Timeline.thinned(shown, window) }
+    val runs = remember(points, bin) { Timeline.runs(points, silence = maxOf(1200.0, bin * 7)) }
+    val inside = Timeline.near(points, window).filter { window.shows(it.at) }
+    val want = if (inside.isEmpty()) null else Scale.around(inside.minOf { it.value }, inside.maxOf { it.value }, if (kind.decimals > 0) 0.1 else 1.0)
+    // Under a finger the scale only makes room; it tightens again when the chart lies still.
+    var scale by remember(kind) { mutableStateOf(want) }
+    LaunchedEffect(want, moving) { if (want != null) scale = if (moving) scale?.with(want) ?: want else want }
+    val drawn = scale?.let {
+        val bottom by animateFloatAsState(it.bottom.toFloat(), tween(220), label = "bottom")
+        val top by animateFloatAsState(it.top.toFloat(), tween(220), label = "top")
+        Triple(bottom, top, it.lines)
+    }
     // The gestures outlive a recomposition, so they read these and not what they started with.
     val live by rememberUpdatedState(window)
-    val near by rememberUpdatedState(shown)
+    val near by rememberUpdatedState(inside)
     val gutter = 34f
 
     Canvas(
         Modifier.fillMaxWidth().height(230.dp).clipToBounds()
             .semantics {
-                contentDescription = "${kind.heading}, ${shown.size} measurements from " +
+                contentDescription = "${kind.heading}, measurements from " +
                     "${clock(window.start, offset, YMD_HM)} to ${clock(window.end, offset, YMD_HM)}"
             }
             .pointerInput(kind) {
@@ -224,30 +258,32 @@ private fun TimeChart(
             val room = (x(t) - text.size.width / 2).coerceIn(left, size.width - text.size.width)
             drawText(text, topLeft = Offset(room, size.height - text.size.height))
         }
-        if (points.isEmpty()) {
+        if (inside.isEmpty() || drawn == null) {
             val text = measurer.measure("no measurements in this stretch", label)
             drawText(text, topLeft = Offset(left + (size.width - left - text.size.width) / 2, floor / 2))
             return@Canvas
         }
-        val low = points.minOf { it.value }
-        val high = points.maxOf { it.value }
-        val pad = ((high - low) * 0.12).coerceAtLeast(if (kind.decimals > 0) 0.2 else 2.0)
-        val bottom = low - pad
-        val top = high + pad
+        val (bottom, top, lines) = drawn
         fun y(value: Double) = floor - (floor - ceiling) * ((value - bottom) / (top - bottom)).toFloat()
 
-        for (step in 0..3) {
-            val value = bottom + (top - bottom) * (step + 0.5) / 4
+        for (value in lines) {
+            if (y(value) !in ceiling - 1..floor + 1) continue
             val text = measurer.measure(fmt(value, kind.decimals), label)
             drawLine(colors.rule, Offset(left, y(value)), Offset(size.width, y(value)), 0.75.dp.toPx())
             drawText(text, topLeft = Offset(left - text.size.width - 6.dp.toPx(), y(value) - text.size.height / 2))
         }
-        val dots = points.size <= 120
-        for (run in Timeline.runs(points, silence = maxOf(1200.0, window.width / 60))) {
-            val path = Path()
-            run.forEachIndexed { i, s -> if (i == 0) path.moveTo(x(s.at), y(s.value)) else path.lineTo(x(s.at), y(s.value)) }
-            drawPath(path, colors.ink, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            if (dots || run.size == 1) for (s in run) drawCircle(colors.ink, 2.2.dp.toPx(), Offset(x(s.at), y(s.value)))
+        // The single points come forward as they get room, not all at once.
+        val dots = ((160 - inside.size) / 60f).coerceIn(0f, 1f)
+        clipRect(left = left, bottom = floor + 3.dp.toPx()) {
+            for (run in runs) {
+                if (run.last().at < window.start || run.first().at > window.end) continue
+                val part = Timeline.near(run, window)
+                val path = Path()
+                part.forEachIndexed { i, s -> if (i == 0) path.moveTo(x(s.at), y(s.value)) else path.lineTo(x(s.at), y(s.value)) }
+                drawPath(path, colors.ink, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                val strong = if (run.size == 1) 1f else dots
+                if (strong > 0) for (s in part) drawCircle(colors.ink.copy(alpha = strong), 2.2.dp.toPx(), Offset(x(s.at), y(s.value)))
+            }
         }
         picked?.takeIf { window.shows(it.at) }?.let {
             val at = Offset(x(it.at), y(it.value).coerceIn(ceiling, floor))

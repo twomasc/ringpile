@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,6 +96,9 @@ fun AllDaysScreen(s: Summary, onOpenDay: (String) -> Unit, onBack: () -> Unit) {
                         )
                     }
                     night?.stages?.takeIf { it.size > 1 }?.let { Hypnogram(it, height = 26.dp) }
+                    for (o in s.otherSleepOn(day)) Text(
+                        "also ${o.start} → ${o.end}", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted,
+                    )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text(
                             "${fmtMinutes(daily?.activeMin?.toDouble())} active",
@@ -118,7 +122,8 @@ fun AllDaysScreen(s: Summary, onOpenDay: (String) -> Unit, onBack: () -> Unit) {
 @Composable
 fun SleepDebtScreen(debt: SleepDebtSummary, onBack: () -> Unit) {
     val colors = Obs.colors
-    var cumulative by remember { mutableStateOf(true) }
+    val context = LocalContext.current
+    var cumulative by remember { mutableStateOf(LastView.debtCumulative(context)) }
     Sheet("Sleep debt", onBack) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -135,7 +140,7 @@ fun SleepDebtScreen(debt: SleepDebtSummary, onBack: () -> Unit) {
             Segmented(
                 options = listOf("Cumulative debt", "Total sleep"),
                 selectedIndex = if (cumulative) 0 else 1,
-                onSelect = { cumulative = it == 0 },
+                onSelect = { cumulative = it == 0; LastView.keepDebtCumulative(context, cumulative) },
             )
             val series = debt.days.map {
                 if (cumulative) it.cumulativeDebtMin ?: 0.0 else it.totalSleepMin ?: 0.0

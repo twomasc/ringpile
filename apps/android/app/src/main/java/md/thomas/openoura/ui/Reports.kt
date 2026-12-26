@@ -32,6 +32,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
+import md.thomas.openoura.data.sameSleep
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -99,7 +103,7 @@ private fun ReadoutRow(items: List<Pair<String, String>>) {
 @Composable
 fun DayReportScreen(
     s: Summary,
-    day: String,
+    opened: String,
     startOnSleep: Boolean,
     moves: MoveBook,
     sleeps: SleepBook,
@@ -109,7 +113,14 @@ fun DayReportScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = Obs.colors
-    var sleep by remember(day) { mutableStateOf(startOnSleep) }
+    // The day it was opened on, and from there a day at a time. Back leaves the page.
+    var day by rememberSaveable(opened) { mutableStateOf(opened) }
+    var sleep by rememberSaveable(opened) { mutableStateOf(startOnSleep) }
+    val days = remember(s, sleeps) { (s.days + sleeps.labels.map { it.day }).toSortedSet() }
+    val before = days.headSet(day).lastOrNull()
+    val after = days.tailSet(day).firstOrNull { it != day }
+    var picked by remember(day) { mutableStateOf<NightRow?>(null) }
+    val list = remember(day, sleep) { LazyListState() }
 
     Column(modifier.fillMaxSize().background(colors.paper)) {
         // Wraps: at a large font size the three do not fit on one line.
@@ -126,25 +137,27 @@ fun DayReportScreen(
                 onSelect = { sleep = it == 0 },
             )
         }
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActionRow("‹ Day before", enabled = before != null, modifier = Modifier.weight(1f)) { before?.let { day = it } }
+            ActionRow("Day after ›", enabled = after != null, modifier = Modifier.weight(1f)) { after?.let { day = it } }
+        }
         LazyColumn(
+            state = list,
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             if (sleep) {
-                val night = s.nightForDay(day)
-                if (night == null) {
-                    item { EmptyNote("No sleep recorded for this morning.") }
-                } else {
-                    item { SleepReport(s, night) { CorrectSleep(night, day, sleeps, onSleeps) } }
-                }
-                val others = s.otherSleepOn(day)
-                if (others.isNotEmpty()) item {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Rule("other sleep this day")
-                        for (o in others) {
-                            ObsStat("${o.start} → ${o.end}", o.metrics?.let { "${fmtMinutes(it.asleepMin)} asleep" } ?: "${fmtHours(o.inBedH)} in bed")
-                            CorrectSleep(o, day, sleeps, onSleeps)
-                        }
+                val found = s.sleepsOn(day)
+                // The long one unless another was chosen.
+                val night = sameSleep(found, picked) ?: s.nightForDay(day)
+                if (found.size > 1) item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ObsTag("${found.size} sleeps ended this day")
+                        Segmented(
+                            options = found.map { "${it.start} → ${it.end}" },
+                            selectedIndex = found.indexOf(night),
+                            onSelect = { picked = found[it] },
+                        )
                     }
                 }
                 val awake = sleeps.on(day)
@@ -157,6 +170,11 @@ fun DayReportScreen(
                         }
                         Said("Left out of your sleep, HRV, sleep debt and readiness. The guess is kept beside your answer, so the app can get better at it.")
                     }
+                }
+                if (night == null) {
+                    item { EmptyNote("No sleep recorded for this day.") }
+                } else {
+                    item { key(day, found.indexOf(night)) { SleepReport(s, night) { CorrectSleep(night, day, sleeps) { picked = night; onSleeps(it) } } } }
                 }
             } else {
                 item { ActivityReport(s, day, moves, onMoves) }

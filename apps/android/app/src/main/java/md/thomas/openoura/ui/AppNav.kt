@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -82,7 +83,13 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
     var trail by rememberSaveable { mutableStateOf(listOf(Route.Home.format())) }
     val route = Route.parse(trail.last())
     fun go(to: Route) { trail = trail + to.format() }
-    fun back() { if (trail.size > 1) trail = trail.dropLast(1) }
+    // The front page and the list of days stand where they were left when coming back to them.
+    val places = rememberSaveableStateHolder()
+    fun back() {
+        if (trail.size < 2) return
+        if (route == Route.AllDays) places.removeState("days")
+        trail = trail.dropLast(1)
+    }
     var profileKnown by remember { mutableStateOf(ProfileStore.path(context).exists()) }
     var healthNote by remember { mutableStateOf<String?>(null) }
     var healthExportEnabled by remember { mutableStateOf(HealthExport.isEnabled(context)) }
@@ -135,7 +142,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
     if (empty || (route == Route.SleepDebt && s?.sleepDebt == null)) LaunchedEffect(route) { back() }
 
     when (val r = route) {
-        Route.Home -> RootScreen(
+        Route.Home -> places.SaveableStateProvider("home") { RootScreen(
             vm = vm,
             s = s,
             syncBusy = ring.busy,
@@ -145,7 +152,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             onOpenDay = { day, sleep -> go(Route.DayReport(day, sleep)) },
             onOpenAllDays = { go(Route.AllDays) },
             onOpenSleepDebt = { go(Route.SleepDebt) },
-            onOpenVital = { go(Route.Vital(it, day = it == VitalKind.ENERGY)) },
+            onOpenVital = { go(Route.Vital(it)) },
             onOpenPulse = { go(Route.Vital(VitalKind.HEART_RATE, day = true)) },
             onBreathe = { go(Route.Breathe) },
             pulse = ring.pulse,
@@ -157,11 +164,11 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             sleeps = ring.sleeps,
             onOpenSettings = { go(Route.Settings) },
             modifier = base,
-        )
+        ) }
 
         is Route.DayReport -> if (s != null) DayReportScreen(
             s = s,
-            day = r.day,
+            opened = r.day,
             startOnSleep = r.sleep,
             moves = ring.moves,
             sleeps = ring.sleeps,
@@ -171,11 +178,11 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             modifier = base,
         )
 
-        Route.AllDays -> if (s != null) AllDaysScreen(
+        Route.AllDays -> if (s != null) places.SaveableStateProvider("days") { AllDaysScreen(
             s = s,
             onOpenDay = { go(Route.DayReport(it, true)) },
             onBack = ::back,
-        )
+        ) }
 
         Route.SleepDebt -> {
             val debt = s?.sleepDebt

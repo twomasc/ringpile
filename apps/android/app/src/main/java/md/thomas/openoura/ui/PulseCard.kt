@@ -113,7 +113,7 @@ internal fun PulseCard(
 private fun Line(samples: List<Sample>, window: TimeWindow) {
     val colors = Obs.colors
     Canvas(Modifier.fillMaxWidth().height(56.dp)) {
-        val points = Timeline.thinned(samples.filter { window.shows(it.at) }, window, 160)
+        val points = Timeline.thinned(samples.filter { window.shows(it.at) }, Timeline.bin(window.width, 240))
         if (points.isEmpty()) return@Canvas
         val low = points.minOf { it.value } - 2
         val high = points.maxOf { it.value } + 2

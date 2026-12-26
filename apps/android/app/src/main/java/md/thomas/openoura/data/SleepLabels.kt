@@ -74,6 +74,14 @@ data class SleepBook(val labels: List<AwakeLabel> = emptyList(), val times: List
     private fun nearest(clock: String, unix: Double, was: String): Double = unix - unix % 60 + shift(was, clock) * 60.0
 }
 
+/** The one of [sleeps] that [picked] was: a correction may have moved its ends. */
+fun sameSleep(sleeps: List<NightRow>, picked: NightRow?): NightRow? {
+    val from = picked?.startUnix ?: return null
+    val to = picked.endUnix ?: return null
+    fun shared(n: NightRow) = minOf(n.endUnix ?: 0.0, to) - maxOf(n.startUnix ?: 0.0, from)
+    return sleeps.maxByOrNull(::shared)?.takeIf { shared(it) > 0 }
+}
+
 /** Minutes from one HH:MM to the nearest other: 23:50 to 00:10 is 20, not a day less 20. */
 internal fun shift(from: String, to: String): Int = Math.floorMod(minuteOf(to) - minuteOf(from) + 720, 1440) - 720
 

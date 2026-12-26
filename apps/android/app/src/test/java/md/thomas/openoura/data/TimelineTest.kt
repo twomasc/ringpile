@@ -40,11 +40,52 @@ class TimelineTest {
 
     @Test
     fun `thinning keeps the shape and drops the odd beat`() {
-        val w = TimeWindow(end = 4000.0, width = 4000.0)
         val many = (0 until 4000).map { Sample(it.toDouble(), if (it == 2005) 190.0 else 60.0) }
-        val few = Timeline.thinned(many, w)
-        assertTrue(few.size in 390..401)
+        val few = Timeline.thinned(many, Timeline.bin(4000.0))
+        assertTrue(few.size in 200..401)
         assertEquals(60.0, few.maxOf { it.value }, 1e-9)
+    }
+
+    @Test
+    fun `dragging moves the points and makes no new ones`() {
+        val beats = (0 until 9000).map { Sample(it * 10.0 + it % 7, 60.0 + it * 31 % 17) }
+        val all = Timeline.thinned(beats, Timeline.bin(6 * hour))
+        val here = TimeWindow(end = 12 * hour, width = 6 * hour)
+        val there = here.panned(-97.0, latest = 24 * hour)
+        val both = Timeline.near(all, here).toSet() intersect Timeline.near(all, there).toSet()
+        assertTrue(both.size >= Timeline.near(all, here).size - 3)
+        // More read in, as when a drag reaches the end of what there was, leaves the drawn ones alone too.
+        val less = Timeline.thinned(beats.filter { it.at > 3 * hour }, Timeline.bin(6 * hour))
+        assertEquals(Timeline.near(all, here), Timeline.near(less, here))
+    }
+
+    @Test
+    fun `a trembling pinch does not change how fine the line is`() {
+        val edge = 400 * 64.0
+        val bin = Timeline.bin(edge)
+        for (w in listOf(0.97, 1.03, 0.9, 1.2)) assertEquals(bin, Timeline.bin(edge * w, held = bin), 0.0)
+        assertTrue(Timeline.bin(edge / 8, held = bin) < bin)
+        assertTrue(Timeline.bin(edge * 8, held = bin) > bin)
+    }
+
+    @Test
+    fun `a line runs on to the point outside the edge`() {
+        val s = (0..10).map { Sample(it * 100.0, 60.0) }
+        assertEquals(listOf(200.0, 300.0, 400.0, 500.0), Timeline.near(s, TimeWindow(end = 450.0, width = 200.0)).map { it.at })
+        assertEquals(2, Timeline.near(s, TimeWindow(end = 50.0, width = 60.0)).size)
+        assertTrue(Timeline.near(emptyList(), TimeWindow(end = 50.0, width = 60.0)).isEmpty())
+    }
+
+    @Test
+    fun `the scale stands on round numbers and only makes room under a finger`() {
+        val scale = Scale.around(52.0, 88.0, least = 1.0)
+        assertEquals(Scale(50.0, 90.0, 10.0), scale)
+        assertEquals(scale, Scale.around(53.0, 87.0, least = 1.0))
+        assertEquals(listOf(50.0, 60.0, 70.0, 80.0, 90.0), scale.lines)
+        assertEquals(scale, scale.with(Scale.around(60.0, 70.0, 1.0)))
+        assertEquals(120.0, scale.with(Scale.around(60.0, 111.0, 1.0)).top, 1e-9)
+        val warm = Scale.around(35.1, 35.1, least = 0.1)
+        assertTrue(warm.bottom < 35.1 && warm.top > 35.1 && warm.lines.size in 3..7)
     }
 
     @Test

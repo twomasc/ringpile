@@ -2,6 +2,10 @@ package md.thomas.openoura.data
 
 import kotlinx.serialization.Serializable
 import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.log2
+import kotlin.math.pow
 
 /** One measurement: when (seconds since 1970) and what. */
 data class Sample(val at: Double, val value: Double)
@@ -68,14 +72,68 @@ data class TimeWindow(val end: Double, val width: Double) {
     }
 }
 
-object Timeline {
-    /** At most about [most] points: neighbours become their median, so one odd beat does not rule. */
-    fun thinned(samples: List<Sample>, window: TimeWindow, most: Int = 400): List<Sample> {
-        if (samples.size <= most) return samples
-        val bin = window.width / most
-        return samples.groupBy { ((it.at - window.start) / bin).toInt() }.toSortedMap().values.map { near ->
-            Sample(near.map { it.at }.average(), near.map { it.value }.sorted()[near.size / 2])
+/** What a chart reaches from and to, on round numbers a [step] apart. */
+data class Scale(val bottom: Double, val top: Double, val step: Double) {
+    /** Round values from bottom to top. */
+    val lines: List<Double> get() = (0..((top - bottom) / step + 0.5).toInt()).map { bottom + it * step }
+
+    /** Room for [other] as well. */
+    fun with(other: Scale): Scale =
+        if (other.bottom >= bottom && other.top <= top) this
+        else maxOf(step, other.step).let { s -> Scale(floor(minOf(bottom, other.bottom) / s + 1e-9) * s, ceil(maxOf(top, other.top) / s - 1e-9) * s, s) }
+
+    companion object {
+        /** Around [low] to [high], with lines no closer than [least]. */
+        fun around(low: Double, high: Double, least: Double): Scale {
+            val span = maxOf(high - low, least * 3)
+            val rough = maxOf(span / 5, least)
+            val ten = 10.0.pow(floor(log10(rough) + 1e-9))
+            val step = listOf(1.0, 2.0, 5.0, 10.0).map { it * ten }.first { it >= rough - 1e-9 }
+            val room = span * 0.05
+            return Scale(floor((low - room) / step) * step, ceil((high + room) / step) * step, step)
         }
+    }
+}
+
+object Timeline {
+    /**
+     * Seconds that one drawn point covers, for about [most] points in [width]. Always a power of two,
+     * and [held] stays until it is clearly wrong, so a pinch does not go back and forth between two.
+     */
+    fun bin(width: Double, most: Int = 400, held: Double? = null): Double {
+        val ideal = width / most
+        return held?.takeIf { it in ideal * 0.8..ideal * 2.5 } ?: 2.0.pow(ceil(log2(ideal)))
+    }
+
+    /**
+     * Neighbours become their median, so one odd beat does not rule. The groups stand on the clock and
+     * not on the edge of the screen: dragging a chart moves the same points, it does not make new ones.
+     */
+    fun thinned(samples: List<Sample>, bin: Double): List<Sample> {
+        val out = ArrayList<Sample>()
+        val near = ArrayList<Sample>()
+        fun close() {
+            if (near.size == 1) out += near[0]
+            else if (near.size > 1) out += Sample(near.sumOf { it.at } / near.size, near.map { it.value }.sorted()[near.size / 2])
+            near.clear()
+        }
+        var group = Double.NaN
+        for (s in samples.sortedBy { it.at }) {
+            val at = floor(s.at / bin)
+            if (at != group) close()
+            group = at
+            near += s
+        }
+        close()
+        return out
+    }
+
+    /** Those of [samples] that [window] shows and one more to each side, so a line runs to the edge. */
+    fun near(samples: List<Sample>, window: TimeWindow): List<Sample> {
+        fun before(at: Double) = samples.binarySearch { if (it.at < at) -1 else 1 }.let { -it - 1 }
+        val from = (before(window.start) - 1).coerceAtLeast(0)
+        val to = (before(window.end + 1e-3) + 1).coerceAtMost(samples.size)
+        return if (from < to) samples.subList(from, to) else emptyList()
     }
 
     /** Runs with no long silence inside: a line drawn across a silence would be made up. */

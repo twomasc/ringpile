@@ -54,5 +54,11 @@ class SleepLabelsTest {
         val night = sleep(100_000.0, 7.5, "23:30", "07:00")
         assertEquals(listOf(sofa), Summary(nights = listOf(night, sofa)).otherSleepOn(day))
         assertTrue(Summary(nights = listOf(sofa)).otherSleepOn(day).isEmpty())
+        val both = Summary(nights = listOf(night, sofa)).sleepsOn(day)
+        assertEquals(listOf(sofa, night), both)
+        // Still the same one when its ends have been moved, and nobody once it is gone.
+        assertEquals(sofa, sameSleep(both, sleep(6600.0, 1.0, "21:22", "22:22")))
+        assertNull(sameSleep(listOf(night), sofa))
+        assertNull(sameSleep(both, null))
     }
 }

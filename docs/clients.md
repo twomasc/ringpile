@@ -152,7 +152,7 @@ The fork changes the Android app and the shared core, not the other two clients.
 
 - **Live pulse** (`RingSession.live_heart_rate` in `oura-core`, `ui/PulseCard.kt`).
 - **A breathing exercise** with pulse and HRV live, before and after (`data/Breath.kt`, `ui/BreathScreen.kt`). Its RMSSD is worked out in Kotlin from the live beats, leaving out misread and lost ones.
-- **A timeline of single measurements that zooms to an hour** (`oura_summary::signals`, exported as `signals_json`; `ui/DayTimeline.kt`).
+- **A timeline of single measurements that zooms to an hour** (`oura_summary::signals`, exported as `signals_json`; `ui/DayTimeline.kt`). Points are grouped on the clock, never from the edge of the screen, and the scale only grows under a finger: a drag moves the line and does not redraw it. Each chart page opens as it was last looked at (`ui/LastView.kt`).
 - **Comparisons of a nightly number over time** (`data/Trends.kt`, `ui/TrendScreen.kt`): week, month, a year ago, by month and by weekday.
 - **Spells on the move** (`oura_summary::spells`, `activity_spells` in the summary): ten minutes or more at 3 MET, without a model and so without a kind. The other two clients get the field but do not draw it. Each can be told what it was (`data/Moves.kt`, `movement.json`).
 - **What the ring measures** (`RingSession.ring_features`, `data/RingFeature.kt`): step sensor, exercise pulse and blood oxygen, switched in Settings. Other ring generations may answer differently or not at all, so what counts as on is when a reading last came (`feature_last`), nothing depends on any of them, and a silent ring never fails a sync. Gait and exercise records are stored raw; nothing reads them yet.

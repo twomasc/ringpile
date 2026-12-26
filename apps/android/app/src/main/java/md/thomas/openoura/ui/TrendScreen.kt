@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -54,7 +55,7 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 
-private enum class Span(val label: String, val days: Int?) {
+internal enum class Span(val label: String, val days: Int?) {
     DAY("day", 1), WEEK("7d", 7), MONTH("30d", 30), QUARTER("90d", 90), YEAR("1y", 365), ALL("all", null)
 }
 
@@ -62,7 +63,8 @@ private enum class Span(val label: String, val days: Int?) {
 @Composable
 fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: () -> Unit) {
     val colors = Obs.colors
-    var span by rememberSaveable { mutableStateOf(if (startOnDay && kind.hasDay) Span.DAY else Span.MONTH) }
+    val context = LocalContext.current
+    var span by rememberSaveable { mutableStateOf(if (startOnDay && kind.hasDay) Span.DAY else LastView.span(context, kind)) }
     val trends = remember(s, kind) { Trends(kind.series(s)) }
     val usual = kind.baseline(s)
     val spans = Span.entries.filter { it != Span.DAY || kind.hasDay }
@@ -77,7 +79,7 @@ fun VitalTrendScreen(s: Summary, kind: VitalKind, startOnDay: Boolean, onBack: (
             Segmented(
                 options = spans.map { it.label },
                 selectedIndex = spans.indexOf(span),
-                onSelect = { span = spans[it] },
+                onSelect = { span = spans[it]; LastView.keepSpan(context, kind, span) },
             )
             if (span == Span.DAY) {
                 if (kind == VitalKind.ENERGY) EnergyDays(s) else DayTimeline(kind, refresh = s)
